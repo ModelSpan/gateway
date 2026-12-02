@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="ModelSpan 接入文档。创建密钥、查询可用模型、提交 Seedance 文生视频任务并获取结果。">
+  <link rel="canonical" href="https://tk12.karsop.cn/docs/">
+  <title>API 接入文档 · ModelSpan</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #17252a;
+      --muted: #47585e;
+      --accent: #146358;
+      --line: #dce6e3;
+      --surface: #f1f7f5;
+      --code-bg: #142a29;
+      --code-ink: #e9f5ef;
+      background: #fff;
+      color: var(--ink);
+      font: 16px/1.65 system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    a { color: var(--accent); text-underline-offset: .2em; }
+    a:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+    .top { border-bottom: 1px solid var(--line); }
+    .bar, .layout { max-width: 1120px; margin-inline: auto; padding-inline: clamp(18px, 5vw, 48px); }
+    .bar { display: flex; justify-content: space-between; align-items: center; gap: 20px; padding-block: 16px; }
+    .brand { color: var(--ink); font-size: 1.12rem; font-weight: 750; letter-spacing: -.025em; text-decoration: none; }
+    .console { font-size: .88rem; font-weight: 650; text-decoration: none; }
+    .layout {
+      display: grid;
+      grid-template-columns: clamp(128px, 19vw, 186px) minmax(0, 1fr);
+      gap: clamp(28px, 6vw, 76px);
+      padding-block: clamp(28px, 6vw, 60px) 56px;
+    }
+    .toc { align-self: start; position: sticky; top: 24px; border-left: 1px solid var(--line); }
+    .toc a { display: block; padding: 6px 14px; color: var(--muted); font-size: .88rem; text-decoration: none; }
+    .toc a:hover { color: var(--accent); text-decoration: underline; }
+    h1, h2 { margin: 0; line-height: 1.25; }
+    h1 { font-size: clamp(2rem, 5vw, 3.15rem); letter-spacing: -.045em; }
+    h2 { font-size: 1.38rem; }
+    p { margin-block: 10px 13px; }
+    .intro, .note { color: var(--muted); }
+    .intro { font-size: 1.04rem; }
+    .base { border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; background: var(--surface); }
+    .base small { display: block; font-size: .78rem; color: var(--muted); }
+    .base code { color: var(--accent); font-size: .92rem; font-weight: 650; overflow-wrap: anywhere; }
+    section { margin-top: 32px; padding-top: 23px; border-top: 1px solid var(--line); scroll-margin-top: 20px; }
+    code, pre { font-family: ui-monospace, "SF Mono", Consolas, monospace; }
+    p code, td code, dd code { border-radius: 4px; background: var(--surface); padding: .12em .27em; }
+    figure { margin: 14px 0; border-radius: 9px; overflow: hidden; color: var(--code-ink); background: var(--code-bg); }
+    figcaption { padding: 7px 14px; border-bottom: 1px solid #45625e; font-size: .8rem; }
+    pre { margin: 0; padding: 13px 14px; overflow-x: auto; font-size: .84rem; line-height: 1.55; }
+    .table-scroll { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; margin-block: 6px 10px; font-size: .9rem; }
+    th, td { padding: 8px 12px 8px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+    th { color: var(--muted); }
+    dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: 16px; margin-block: 10px 14px; }
+    dt, dd { margin: 0; padding-block: 7px; border-bottom: 1px solid var(--line); }
+    dt { font-weight: 650; }
+    footer { padding-top: 23px; color: var(--muted); font-size: .82rem; }
+    @media (max-width: 650px) {
+      .layout { display: block; }
+      .toc { position: static; display: flex; flex-wrap: wrap; gap: 6px 14px; margin-bottom: 22px; border: 0; }
+      .toc a { padding: 2px 0; }
+      dl { column-gap: 10px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="top">
+    <nav class="bar" aria-label="站点导航">
+      <a class="brand" href="/">ModelSpan</a>
+      <a class="console" href="/dashboard">打开控制台</a>
+    </nav>
+  </header>
+  <div class="layout">
+    <nav class="toc" aria-label="本页目录">
+      <a href="#auth">获取密钥</a>
+      <a href="#models">查询模型</a>
+      <a href="#submit">提交视频任务</a>
+      <a href="#result">查询状态和结果</a>
+      <a href="#errors">常见错误</a>
+    </nav>
+    <main>
+      <h1>API 接入文档</h1>
+      <p class="intro">使用 ModelSpan 提交 Seedance 文生视频任务，并通过任务 ID 查询生成结果。</p>
+      <div class="base">
+        <small>Base URL</small>
+        <code>https://tk12.karsop.cn/v1</code>
+      </div>
+
+      <section id="auth" aria-labelledby="auth-title">
+        <h2 id="auth-title">获取密钥</h2>
+        <p><a href="/sign-in">登录</a>后，在控制台的<a href="/keys">「API 密钥」</a>创建并复制一个以 <code>sk-</code> 开头的密钥。请求通过 <code>Authorization: Bearer</code> 传递密钥。</p>
+        <figure>
+          <figcaption>终端 · 设置环境变量</figcaption>
+          <pre><code>export MODELSPAN_API_KEY='sk-替换为你的完整密钥'</code></pre>
+        </figure>
+      </section>
+
+      <section id="models" aria-labelledby="models-title">
+        <h2 id="models-title">查询可用模型</h2>
+        <p><code>GET /v1/models</code> 返回当前密钥可用的模型。选择响应里 <code>data[].id</code> 中的 Seedance 模型。</p>
+        <figure>
+          <figcaption>终端 · curl</figcaption>
+          <pre><code>curl --fail-with-body -sS https://tk12.karsop.cn/v1/models \
+  -H "Authorization: Bearer $MODELSPAN_API_KEY"</code></pre>
+        </figure>
+      </section>
+
+      <section id="submit" aria-labelledby="submit-title">
+        <h2 id="submit-title">提交视频任务</h2>
+        <p><code>POST /v1/videos</code> 接收 JSON。填写模型 ID、文字提示词、时长（秒）和分辨率，每次请求生成一个视频。</p>
+        <figure>
+          <figcaption>终端 · curl</figcaption>
+          <pre><code>curl --fail-with-body -sS https://tk12.karsop.cn/v1/videos \
+  -H "Authorization: Bearer $MODELSPAN_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "model": "seedance-2-5",
+    "prompt": "雨后的街道倒映暖色灯光，镜头缓慢向前移动。",
+    "seconds": 5,
+    "resolution": "720p"
+  }'</code></pre>
+        </figure>
+        <div class="table-scroll" tabindex="0" aria-label="Seedance 模型参数范围">
+          <table>
+            <thead><tr><th scope="col">模型 ID</th><th scope="col">时长</th><th scope="col">分辨率</th></tr></thead>
+            <tbody>
+              <tr><td><code>seedance-2-5</code></td><td>4–30 秒</td><td>480p、720p、1080p、4k</td></tr>
+              <tr><td><code>seedance-2-5-flash</code></td><td>4–30 秒</td><td>480p、720p、1080p</td></tr>
+              <tr><td><code>seedance-2-0</code></td><td>4–15 秒</td><td>480p、720p、1080p、4k</td></tr>
+              <tr><td><code>seedance-2-0-mini</code>、<code>seedance-2-0-fast</code></td><td>4–15 秒</td><td>480p、720p</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>提交成功后，保存响应顶层的 <code>id</code>。响应还包含 <code>status</code> 和 <code>model</code>。</p>
+      </section>
+
+      <section id="result" aria-labelledby="result-title">
+        <h2 id="result-title">查询状态和结果</h2>
+        <p>把 <code>YOUR_VIDEO_ID</code> 替换成提交时返回的 <code>id</code>，使用同一账户的密钥发起查询。</p>
+        <figure>
+          <figcaption>终端 · curl</figcaption>
+          <pre><code>curl --fail-with-body -sS \
+  https://tk12.karsop.cn/v1/videos/YOUR_VIDEO_ID \
+  -H "Authorization: Bearer $MODELSPAN_API_KEY"</code></pre>
+        </figure>
+        <dl>
+          <dt>queued</dt><dd>任务已排队，稍后查询。</dd>
+          <dt>in_progress</dt><dd>正在生成，可以继续查询。<code>progress</code> 显示进度。</dd>
+          <dt>completed</dt><dd>生成完成，读取响应顶层的 <code>video_url</code>。响应含 <code>delivery_video_url</code> 时，也可使用该地址。</dd>
+          <dt>failed</dt><dd>生成失败，结束轮询并检查请求参数和日志。</dd>
+        </dl>
+        <p class="note">收到任务 ID 后，通过查询接口跟踪同一个任务。用量和扣费可以在控制台的<a href="/usage-logs">「使用日志」</a>查看。</p>
+      </section>
+
+      <section id="errors" aria-labelledby="errors-title">
+        <h2 id="errors-title">常见错误</h2>
+        <dl>
+          <dt>400</dt><dd>检查 JSON 格式和提示词，并核对当前模型支持的时长、分辨率。</dd>
+          <dt>401</dt><dd>检查 <code>Authorization</code> 请求头和密钥是否完整、有效。</dd>
+          <dt>403</dt><dd>检查密钥是否启用，以及模型限制、账户权限和 IP 白名单。</dd>
+          <dt>404</dt><dd>检查接口路径和任务 ID，确认查询用的是提交任务的账户。</dd>
+          <dt>429</dt><dd>降低轮询频率或并发数，稍后再试。</dd>
+        </dl>
+      </section>
+
+      <footer>
+        Frontend design and development by New API contributors.
+        <a href="https://github.com/QuantumNous/new-api">New API 项目源码</a>
+      </footer>
+    </main>
+  </div>
+</body>
+</html>
