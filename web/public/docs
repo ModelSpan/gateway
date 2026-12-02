@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="ModelSpan 接入文档。创建密钥、查询可用模型、提交 Seedance 文生视频任务并获取结果。">
-  <link rel="canonical" href="https://tk12.karsop.cn/docs/">
+  <link rel="canonical" href="https://tk12.karsop.cn/docs">
   <title>API 接入文档 · ModelSpan</title>
   <style>
     :root {
