@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,11 +16,14 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pluginkit"
+	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/driver/mysql"
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
@@ -91,11 +95,11 @@ func TestReferenceImageLibrary(t *testing.T) {
 		}
 		return w.Result(), nil
 	})}
-	client := rutyClient{14, digest(key), upstreamURL, key, upstream}
+	client := assetChannel{14, providerRuty, rutyPlugin, digest(key), rutyClient{upstreamURL, key, upstream}}
 	var unavailable bool
-	lib := library{db, 14, func(int) (rutyClient, error) {
+	lib := library{db, []int{14}, func(int) (assetChannel, error) {
 		if unavailable {
-			return configuredRuty(0)
+			return configuredAssetChannel(0)
 		}
 		return client, nil
 	}}
@@ -293,4 +297,231 @@ func TestReferenceImageLibrary(t *testing.T) {
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	assert.NotContains(t, response.Body.String(), "image_urls")
 	assert.NotContains(t, response.Body.String(), `"mode"`)
+}
+
+func TestTwoAssetChannels(t *testing.T) {
+	const rutyGroup = "181d507e-256b-481b-9c49-b6de4a925a17"
+	const rutyImage = "272d507e-256b-481b-9c49-b6de4a925a17"
+	const stackGroup = "group-20261110201450-8ksn5"
+	const stackImage = "asset-20261110201454-r2gs7"
+	const publicImage = "https://example.com/reference.png"
+	const listPath = assetPrefix + "/groups"
+	var driver gorm.Dialector = sqlite.Open(":memory:")
+	versionQuery := "SELECT sqlite_version()"
+	if dsn := os.Getenv("MODELSPAN_ASSET_TEST_MYSQL_DSN"); dsn != "" {
+		driver, versionQuery = mysql.Open(dsn), "SELECT VERSION()"
+	}
+	if dsn := os.Getenv("MODELSPAN_ASSET_TEST_POSTGRES_DSN"); dsn != "" {
+		driver, versionQuery = postgres.Open(dsn), "SHOW server_version"
+	}
+	db, err := gorm.Open(driver, &gorm.Config{})
+	require.NoError(t, err)
+	conn, err := db.DB()
+	require.NoError(t, err)
+	conn.SetMaxOpenConns(1)
+	oldDB, oldMemory := model.DB, common.MemoryCacheEnabled
+	model.DB, common.MemoryCacheEnabled = db, true
+	t.Cleanup(func() {
+		model.DB, common.MemoryCacheEnabled = oldDB, oldMemory
+		require.NoError(t, conn.Close())
+	})
+	var version string
+	require.NoError(t, db.Raw(versionQuery).Scan(&version).Error)
+	t.Logf("%s %s", db.Dialector.Name(), version)
+	require.NoError(t, db.AutoMigrate(&resource{}, &model.Ability{}, &model.Channel{}))
+	for _, id := range []int{14, 15} {
+		require.NoError(t, db.Create(&model.Channel{Id: id, Status: common.ChannelStatusEnabled, Group: "default", Models: "seedance-2-5"}).Error)
+		require.NoError(t, db.Create(&model.Ability{Group: "default", Model: "seedance-2-5", ChannelId: id, Enabled: true}).Error)
+	}
+	model.InitChannelCache()
+	ruty := assetChannel{14, providerRuty, rutyPlugin, digest("ruty-credential"), rutyClient{
+		baseURL: "https://www.ruty.ai", key: "ruty-credential",
+		http: &http.Client{Transport: assetRoundTripper(func(req *http.Request) (*http.Response, error) {
+			w := httptest.NewRecorder()
+			switch req.URL.Path {
+			case listPath:
+				_, _ = fmt.Fprintf(w, `{"data":{"id":"%s"}}`, rutyGroup)
+			case listPath + "/" + rutyGroup + "/assets", assetPrefix + "/items/" + rutyImage:
+				_, _ = fmt.Fprintf(w, `{"data":{"id":"%s","media_type":"Image","status":"active","uri":"asset://%s"}}`, rutyImage, rutyImage)
+			default:
+				t.Errorf("Unexpected legacy asset request %s", req.URL.Path)
+				w.WriteHeader(http.StatusNotFound)
+			}
+			return w.Result(), nil
+		})},
+	}}
+	groupPosts, imagePosts := 0, 0
+	stack := assetChannel{15, providerTokenStack, tokenStackPlugin, digest("stack-credential"), tokenStackClient{
+		baseURL: "https://corp.tokenstack.cc", key: "stack-credential",
+		http: &http.Client{Transport: assetRoundTripper(func(req *http.Request) (*http.Response, error) {
+			assert.Equal(t, "/api/v1/private/sd2/assets", req.URL.Path)
+			assert.Equal(t, "2024-01-01", req.URL.Query().Get("Version"))
+			assert.Equal(t, "Bearer stack-credential", req.Header.Get("Authorization"))
+			assert.Equal(t, http.MethodPost, req.Method)
+			assert.Empty(t, req.Header.Get("Idempotency-Key"))
+			var body map[string]any
+			require.NoError(t, common.DecodeJson(req.Body, &body))
+			w := httptest.NewRecorder()
+			switch req.URL.Query().Get("Action") {
+			case "CreateAssetGroup":
+				groupPosts++
+				assert.Equal(t, "AIGC", body["GroupType"])
+				if body["Name"] == "Uncertain result" {
+					return nil, errors.New("provider-private network failure")
+				}
+				_, _ = fmt.Fprintf(w, `{"Result":{"Id":"%s"}}`, stackGroup)
+			case "CreateAsset":
+				imagePosts++
+				assert.Equal(t, stackGroup, body["GroupId"])
+				assert.Equal(t, publicImage, body["URL"])
+				assert.Equal(t, "Image", body["AssetType"])
+				_, _ = fmt.Fprintf(w, `{"Result":{"Id":"%s"}}`, stackImage)
+			case "GetAsset":
+				assert.Equal(t, stackImage, body["Id"])
+				_, _ = fmt.Fprintf(w, `{"Result":{"Id":"%s","AssetType":"Image","Status":"Active","URL":"https://provider-private.example/signed"}}`, stackImage)
+			default:
+				t.Errorf("Unexpected new asset request %s", req.URL.RawQuery)
+				w.WriteHeader(http.StatusNotFound)
+			}
+			return w.Result(), nil
+		})},
+	}}
+	ids := []int{14, 15}
+	lib := library{db, ids, func(id int) (assetChannel, error) {
+		switch id {
+		case 14:
+			return ruty, nil
+		case 15:
+			return stack, nil
+		default:
+			return assetChannel{}, deniedChannel()
+		}
+	}}
+	engine := gin.New()
+	engine.Use(func(c *gin.Context) {
+		c.Set("id", 1)
+		common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
+		defer common.CleanupBodyStorage(c)
+		c.Next()
+	})
+	lib.routes(engine.Group(assetPrefix))
+	engine.POST("/v1/videos", lib.prepareVideo, func(c *gin.Context) {
+		var body map[string]any
+		require.NoError(t, common.UnmarshalBodyReusable(c, &body))
+		pin, _, _ := service.GetChannelConstraints(c).ResolvedPin()
+		c.JSON(http.StatusOK, gin.H{"channel": pin.ChannelId, "body": body,
+			"legacy_marker": c.GetHeader(checkedImagesHeader), "new_marker": c.GetHeader(checkedStackImages)})
+	})
+	request := func(method, path string, body any, key string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		data, err := common.Marshal(body)
+		require.NoError(t, err)
+		req := httptest.NewRequest(method, path, strings.NewReader(string(data)))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(checkedStackImages, "client-injected")
+		if key != "" {
+			req.Header.Set("Idempotency-Key", key)
+		}
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, req)
+		require.Equal(t, status, rec.Code, rec.Body.String())
+		if strings.HasPrefix(path, assetPrefix) {
+			for _, private := range []string{rutyGroup, rutyImage, stackGroup, stackImage, "provider-private", "tokenstack", "stack-credential"} {
+				assert.NotContains(t, rec.Body.String(), private)
+			}
+		}
+		return rec
+	}
+	item := func(rec *httptest.ResponseRecorder) resourceView {
+		t.Helper()
+		var data struct{ Data resourceView }
+		require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &data))
+		require.NotEmpty(t, data.Data.ID)
+		return data.Data
+	}
+	createGroup := func(name, key string, status int) *httptest.ResponseRecorder {
+		return request(http.MethodPost, listPath, gin.H{"name": name}, key, status)
+	}
+	createImage := func(group resourceView, key string) resourceView {
+		t.Helper()
+		created := item(request(http.MethodPost, listPath+"/"+group.ID+"/assets", gin.H{"url": publicImage}, key, http.StatusCreated))
+		return item(request(http.MethodGet, assetPrefix+"/items/"+created.ID, nil, "", http.StatusOK))
+	}
+	legacy := item(createGroup("Legacy", "group-legacy", http.StatusCreated))
+	ids[0], ids[1] = 15, 14
+	replayed := item(createGroup("Legacy", "group-legacy", http.StatusCreated))
+	assert.Equal(t, legacy.ID, replayed.ID)
+	assert.Zero(t, groupPosts)
+	current := item(createGroup("Current", "group-new", http.StatusCreated))
+	assert.Equal(t, current.ID, item(createGroup("Current", "group-new", http.StatusCreated)).ID)
+	assert.Equal(t, 1, groupPosts)
+	oldAsset := createImage(legacy, "image-legacy")
+	newAsset := createImage(current, "image-new")
+	require.Equal(t, "active", newAsset.Status)
+	require.NotNil(t, newAsset.URI)
+	assert.Equal(t, assetScheme+newAsset.ID, *newAsset.URI)
+	assert.Equal(t, 1, imagePosts)
+	createGroup("Uncertain result", "group-timeout", http.StatusBadGateway)
+	createGroup("Uncertain result", "group-timeout", http.StatusConflict)
+	assert.Equal(t, 2, groupPosts)
+
+	videoRequest := func(status int, images ...string) *httptest.ResponseRecorder {
+		return request(http.MethodPost, "/v1/videos", gin.H{"model": "seedance-2-5",
+			"prompt": "An owl in flight", "seconds": 5, "resolution": "720p", "image_urls": images}, "", status)
+	}
+	oldVideo := videoRequest(http.StatusOK, *oldAsset.URI)
+	assert.Contains(t, oldVideo.Body.String(), `"channel":14`)
+	assert.Contains(t, oldVideo.Body.String(), "asset://"+rutyImage)
+	newVideo := videoRequest(http.StatusOK, *newAsset.URI, publicImage)
+	assert.Contains(t, newVideo.Body.String(), `"channel":15`)
+	videoRequest(http.StatusBadRequest, *oldAsset.URI, *newAsset.URI)
+	publicOnly := videoRequest(http.StatusOK, publicImage)
+	assert.Contains(t, publicOnly.Body.String(), `"channel":0`)
+	assert.NotContains(t, publicOnly.Body.String(), "client-injected")
+
+	source, err := os.ReadFile("../tokenstack/plugin.js")
+	require.NoError(t, err)
+	plugin, err := pluginkit.CompilePlugin(string(source), pluginkit.Options{})
+	require.NoError(t, err)
+	var preflight struct {
+		Body   map[string]any
+		Marker string `json:"new_marker"`
+	}
+	require.NoError(t, common.Unmarshal(newVideo.Body.Bytes(), &preflight))
+	driverCtx := map[string]any{"model": "seedance-2-5", "baseUrl": "https://corp.tokenstack.cc", "apiKey": "stack-credential",
+		"requestBody": preflight.Body, "requestHeaders": map[string]string{checkedStackImages: preflight.Marker}}
+	ctx := context.Background()
+	var submission struct {
+		URL  string
+		Body map[string]any
+	}
+	require.NoError(t, plugin.Engine.CallJSONInto(ctx, &submission, "buildSubmitRequest", driverCtx))
+	assert.Equal(t, "https://corp.tokenstack.cc/api/v1/private/sd2/generations/tasks", submission.URL)
+	assert.Equal(t, "doubao-seedance-2-5-260628", submission.Body["model"])
+	assert.Equal(t, 5.0, submission.Body["duration"])
+	assert.Equal(t, "720p", submission.Body["resolution"])
+	assert.Equal(t, []any{
+		map[string]any{"type": "text", "text": "An owl in flight"},
+		map[string]any{"type": "image_url", "role": "reference_image", "image_url": map[string]any{"url": "asset://" + stackImage}},
+		map[string]any{"type": "image_url", "role": "reference_image", "image_url": map[string]any{"url": publicImage}},
+	}, submission.Body["content"])
+	driverCtx["apiKey"] = "different-account"
+	require.ErrorContains(t, plugin.Engine.CallJSONInto(ctx, &submission, "buildSubmitRequest", driverCtx), "not verified")
+	var usage map[string]any
+	require.NoError(t, plugin.Engine.CallJSONInto(ctx, &usage, "extractUsage", driverCtx))
+	assert.Equal(t, map[string]any{"tokens": 108900.0, "resolution": "720p"}, usage)
+	var remote map[string]any
+	require.NoError(t, common.UnmarshalJsonStr(`{"status":"succeeded","volc_task_id":"cgt-private","usage":{"total_tokens":108000},"content":{"video_url":"https://ark-acg-cn-beijing.tos-cn-beijing.volces.com/path.mp4?signature=private"}}`, &remote))
+	require.NoError(t, plugin.Engine.CallJSONInto(ctx, &usage, "extractUsageOnComplete", nil, nil, remote))
+	assert.Equal(t, 108000.0, usage["tokens"])
+	var video map[string]any
+	require.NoError(t, plugin.Engine.CallPathInto(ctx, &video, "protocols", []string{"openai_video", "render"}, nil,
+		map[string]any{"task_id": "task_public", "status": "SUCCESS", "data": remote}))
+	assert.Equal(t, map[string]any{"video_url": "/v1/videos/task_public/content"}, video)
+
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	common.SetContextKey(c, constant.ContextKeyChannelId, 15)
+	common.SetContextKey(c, constant.ContextKeyChannelSetting, kitdto.ChannelSettings{TaskPluginKey: tokenStackPlugin})
+	LimitVideoSubmitRetries(c)
+	assert.True(t, service.GetChannelConstraints(c).SuppressesRetry())
 }

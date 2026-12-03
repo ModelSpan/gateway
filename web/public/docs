@@ -270,7 +270,7 @@ export MODELSPAN_API_KEY="sk-替换为你的完整密钥"</code></pre>
             </tbody>
           </table>
         </div>
-        <p>素材状态为 <code>processing</code> 时继续轮询，<code>failed</code> 时检查图片链接和文件后重新注册。</p>
+        <p>素材状态为 <code>processing</code> 时继续轮询，<code>failed</code> 时检查图片链接和文件后重新注册。同一单需要引用多张已注册图片时，建议从同一个素材组选取，也可搭配公网图片链接。</p>
       </section>
 
       <section id="result" aria-labelledby="result-title">
@@ -303,7 +303,7 @@ curl --fail-with-body -sS "$MODELSPAN_ORIGIN/v1/videos/$VIDEO_ID" \
   "delivery_video_url": "https://media.example.com/delivery.mp4"
 }</code></pre>
         </figure>
-        <p><code>video_url</code> 与 <code>delivery_video_url</code> 按生成结果返回。上面的链接仅用于说明结构。程序应在任务完成后保存结果，优先使用下方的网关接口下载。</p>
+        <p><code>video_url</code> 与 <code>delivery_video_url</code> 按生成结果返回。上面的链接仅用于说明结构。遇到以 <code>/v1/videos/</code> 开头的下载路径，请拼接网关域名。程序应在任务完成后保存结果，优先使用下方的网关接口下载。</p>
       </section>
 
       <section id="download" aria-labelledby="download-title">

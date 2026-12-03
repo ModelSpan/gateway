@@ -7,20 +7,10 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
-	"time"
 	"unicode"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/constant"
-	"github.com/QuantumNous/new-api/model"
-)
-
-const (
-	rutyPlugin  = "ruty-video"
-	assetPrefix = "/v1/seedance/assets"
-	assetScheme = "asset://"
 )
 
 // Ruty's reference-mode image limits. Flash has an additional 1080p cap.
@@ -29,17 +19,10 @@ var rutyReferenceImageLimits = map[string]int{
 	"seedance-2-5": 30, "seedance-2-5-flash": 30,
 }
 
-var rutyHTTP = &http.Client{
-	Timeout:       18 * time.Second,
-	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-}
-
 type rutyClient struct {
-	channelID   int
-	accountHash string
-	baseURL     string
-	key         string
-	http        *http.Client
+	baseURL string
+	key     string
+	http    *http.Client
 }
 
 type remoteAsset struct {
@@ -50,29 +33,41 @@ type remoteAsset struct {
 	URI       string `json:"uri"`
 }
 
-func configuredRuty(channelID int) (rutyClient, error) {
-	channel, err := model.CacheGetChannel(channelID)
-	if err != nil || channel == nil || channel.Status != common.ChannelStatusEnabled ||
-		channel.Type != constant.ChannelTypeTaskPlugin || channel.GetSetting().TaskPluginKey != rutyPlugin ||
-		channel.ChannelInfo.IsMultiKey || channel.Key == "" {
-		return rutyClient{}, problem(http.StatusServiceUnavailable, "asset_account_unavailable", "The asset service is temporarily unavailable")
-	}
-	base := strings.TrimRight(channel.GetBaseURL(), "/")
-	if base != "https://www.ruty.ai" {
-		return rutyClient{}, problem(http.StatusServiceUnavailable, "asset_account_unavailable", "The asset service is temporarily unavailable")
-	}
-	return rutyClient{channel.Id, digest(channel.Key), base, channel.Key, rutyHTTP}, nil
+func (r rutyClient) createGroup(ctx context.Context, key string, input groupInput) (remoteAsset, error) {
+	return r.call(ctx, http.MethodPost, "/groups", key, input)
 }
 
-func (r rutyClient) matches(row resource) bool {
-	return row.Provider == providerRuty && row.ChannelID == r.channelID && row.AccountHash == r.accountHash
+func (r rutyClient) createImage(ctx context.Context, key, groupID string, input imageInput) (remoteAsset, error) {
+	if !r.validID(kindGroup, groupID) {
+		return remoteAsset{}, invalidResponse()
+	}
+	return r.call(ctx, http.MethodPost, "/groups/"+groupID+"/assets", key, input)
 }
 
-func (r rutyClient) call(ctx context.Context, method, path, requestKey string, payload []byte) (remoteAsset, error) {
+func (r rutyClient) getImage(ctx context.Context, id string) (remoteAsset, error) {
+	if !r.validID(kindImage, id) {
+		return remoteAsset{}, invalidResponse()
+	}
+	return r.call(ctx, http.MethodGet, "/items/"+id, "", nil)
+}
+
+func (rutyClient) validID(_, id string) bool {
+	return isUUID(id)
+}
+
+func (r rutyClient) call(ctx context.Context, method, path, requestKey string, payload any) (remoteAsset, error) {
 	var envelope struct {
 		Data remoteAsset `json:"data"`
 	}
-	req, err := http.NewRequestWithContext(ctx, method, r.baseURL+assetPrefix+path, bytes.NewReader(payload))
+	var body []byte
+	if payload != nil {
+		var err error
+		body, err = common.Marshal(payload)
+		if err != nil {
+			return envelope.Data, err
+		}
+	}
+	req, err := http.NewRequestWithContext(ctx, method, r.baseURL+assetPrefix+path, bytes.NewReader(body))
 	if err != nil {
 		return envelope.Data, err
 	}
@@ -84,28 +79,11 @@ func (r rutyClient) call(ctx context.Context, method, path, requestKey string, p
 	}
 	resp, err := r.http.Do(req)
 	if err != nil {
-		return envelope.Data, problem(http.StatusBadGateway, "asset_upstream_unavailable", "The upstream asset service is unavailable")
+		return envelope.Data, upstreamAssetError(0, "")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		switch resp.StatusCode {
-		case http.StatusBadRequest, http.StatusUnprocessableEntity:
-			return envelope.Data, problem(http.StatusBadRequest, "asset_request_rejected", "The asset provider rejected the request")
-		case http.StatusNotFound:
-			return envelope.Data, problem(http.StatusNotFound, "asset_not_found", "The asset was not found")
-		case http.StatusConflict:
-			return envelope.Data, problem(http.StatusConflict, "asset_upstream_conflict", "The asset provider is still processing this request or its previous result is unknown")
-		case http.StatusTooManyRequests:
-			err := problem(http.StatusTooManyRequests, "asset_rate_limit", "The asset provider is rate limiting requests")
-			if n, parseErr := strconv.Atoi(resp.Header.Get("Retry-After")); parseErr == nil && n >= 0 {
-				err.retryAfter = strconv.Itoa(n)
-			} else if date, parseErr := http.ParseTime(resp.Header.Get("Retry-After")); parseErr == nil {
-				err.retryAfter = date.UTC().Format(http.TimeFormat)
-			}
-			return envelope.Data, err
-		default:
-			return envelope.Data, problem(http.StatusBadGateway, "asset_upstream_unavailable", "The upstream asset service is unavailable")
-		}
+		return envelope.Data, upstreamAssetError(resp.StatusCode, resp.Header.Get("Retry-After"))
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&envelope); err != nil {
 		return envelope.Data, invalidResponse()

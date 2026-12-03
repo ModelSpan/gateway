@@ -15,13 +15,12 @@ import (
 )
 
 const (
-	kindGroup    = "group"
-	kindImage    = "image"
-	providerRuty = "ruty"
+	kindGroup = "group"
+	kindImage = "image"
 )
 
-// Each row is a customer-owned resource. An empty UpstreamID represents a
-// create that has not been acknowledged locally and can be safely retried.
+// Each row is a customer-owned resource. An empty UpstreamID is a creation
+// without a recorded acknowledgement.
 type resource struct {
 	ID          string `gorm:"size:36;primaryKey"`
 	OwnerID     int    `gorm:"not null;index:idx_modelspan_asset_list,priority:1"`
@@ -62,41 +61,38 @@ func owned(db *gorm.DB, owner int, kind, id string) (resource, error) {
 	return row, err
 }
 
-func create(db *gorm.DB, req *http.Request, client rutyClient, row resource, path, idempotencyKey string, payload any) (resource, error) {
+func reserveAsset(db *gorm.DB, channel assetChannel, row resource, idempotencyKey string, payload any) (resource, bool, error) {
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return resource{}, err
+		return resource{}, false, err
 	}
 	row.ID = uuid.NewString()
 	row.PayloadHash = digest(string(body))
-	row.RequestKey = digest(fmt.Sprintf("modelspan:seedance:%s:%d:%s:%s", row.Provider, row.OwnerID, row.Kind, idempotencyKey))
-	row.ChannelID = client.channelID
-	row.AccountHash = client.accountHash
+	// Keep the original namespace so a retry across a default-channel switch
+	// still finds the same reservation and cannot create a second asset.
+	row.RequestKey = digest(fmt.Sprintf("modelspan:seedance:%s:%d:%s:%s", providerRuty, row.OwnerID, row.Kind, idempotencyKey))
+	row.Provider = channel.provider
+	row.ChannelID = channel.id
+	row.AccountHash = channel.accountHash
 	if err := db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "request_key"}}, DoNothing: true}).Create(&row).Error; err != nil {
-		return resource{}, err
+		return resource{}, false, err
 	}
 	var saved resource
 	if err := db.Where("request_key = ?", row.RequestKey).Take(&saved).Error; err != nil {
-		return resource{}, err
+		return resource{}, false, err
 	}
 	if saved.PayloadHash != row.PayloadHash || saved.GroupID != row.GroupID {
-		return resource{}, problem(http.StatusConflict, "idempotency_conflict", "Idempotency-Key was used for a different request")
+		return resource{}, false, problem(http.StatusConflict, "idempotency_conflict", "Idempotency-Key was used for a different request")
 	}
-	if saved.UpstreamID != "" {
-		return saved, nil
-	}
-	if !client.matches(saved) {
-		return resource{}, problem(http.StatusServiceUnavailable, "asset_account_unavailable", "The original asset account is unavailable")
-	}
-	remote, err := client.call(req.Context(), http.MethodPost, path, saved.RequestKey, body)
-	if err != nil {
-		return resource{}, err
-	}
-	if !isUUID(remote.ID) || (row.Kind == kindImage && !validRemoteImage(remote)) {
+	return saved, saved.ID == row.ID, nil
+}
+
+func finishAsset(db *gorm.DB, channel assetChannel, saved resource, remote remoteAsset) (resource, error) {
+	if !channel.backend.validID(saved.Kind, remote.ID) || (saved.Kind == kindImage && !validRemoteImage(remote)) {
 		return resource{}, invalidResponse()
 	}
 	updates := map[string]any{"upstream_id": remote.ID}
-	if row.Kind == kindImage {
+	if saved.Kind == kindImage {
 		updates["status"] = remote.Status
 		updates["upstream_uri"] = remote.activeURI()
 	}

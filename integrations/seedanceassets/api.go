@@ -1,11 +1,13 @@
 package seedanceassets
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -25,9 +27,9 @@ import (
 const checkedImagesHeader = "X-Modelspan-Verified-Images"
 
 type library struct {
-	db        *gorm.DB
-	channelID int
-	loadRuty  func(int) (rutyClient, error)
+	db          *gorm.DB
+	channelIDs  []int // The first usable channel is the default for new groups.
+	loadChannel func(int) (assetChannel, error)
 }
 
 type assetError struct {
@@ -62,7 +64,17 @@ func respondError(c *gin.Context, err error) {
 }
 
 func configuredLibrary() library {
-	return library{model.DB, common.GetEnvOrDefault("MODELSPAN_RUTY_ASSET_CHANNEL", 0), configuredRuty}
+	channelIDs := make([]int, 0, 3)
+	for _, id := range []int{
+		common.GetEnvOrDefault("MODELSPAN_DEFAULT_ASSET_CHANNEL", 0),
+		common.GetEnvOrDefault("MODELSPAN_TOKENSTACK_ASSET_CHANNEL", 0),
+		common.GetEnvOrDefault("MODELSPAN_RUTY_ASSET_CHANNEL", 0),
+	} {
+		if id > 0 && !slices.Contains(channelIDs, id) {
+			channelIDs = append(channelIDs, id)
+		}
+	}
+	return library{model.DB, channelIDs, configuredAssetChannel}
 }
 
 // Register is the existing ModelSpan route hook. Asset routes additionally
@@ -70,11 +82,12 @@ func configuredLibrary() library {
 func Register(engine *gin.Engine) error {
 	engine.Use(func(c *gin.Context) {
 		c.Request.Header.Del(checkedImagesHeader)
+		c.Request.Header.Del(checkedStackImages)
 		c.Next()
 	})
 	videobilling.Register(engine)
 	lib := configuredLibrary()
-	if lib.channelID <= 0 {
+	if len(lib.channelIDs) == 0 {
 		return nil
 	}
 	if common.IsMasterNode {
@@ -128,8 +141,8 @@ func readCreate(c *gin.Context, dst any) error {
 
 // An empty requested model is for library writes, which require access to at
 // least one reference-capable model. Generation always supplies its model.
-func allowedChannelGroup(c *gin.Context, channelID int, requestedModel string) (string, bool) {
-	if pin, exists, _ := service.GetChannelConstraints(c).ResolvedPin(); exists && pin.ChannelId != channelID {
+func allowedChannelGroup(c *gin.Context, channel assetChannel, requestedModel string) (string, bool) {
+	if pin, exists, _ := service.GetChannelConstraints(c).ResolvedPin(); exists && pin.ChannelId != channel.id {
 		return "", false
 	}
 	limited := common.GetContextKeyBool(c, constant.ContextKeyTokenModelLimitEnabled)
@@ -141,11 +154,11 @@ func allowedChannelGroup(c *gin.Context, channelID int, requestedModel string) (
 		groups = service.GetRequestAutoGroups(c, common.GetContextKeyString(c, constant.ContextKeyUserGroup))
 	}
 	for _, candidate := range groups {
-		for modelName := range rutyReferenceImageLimits {
+		for modelName := range channel.referenceLimits() {
 			if requestedModel != "" && requestedModel != modelName {
 				continue
 			}
-			if (!limited || middleware.TokenModelLimitAllows(allowed, modelName)) && model.IsChannelEnabledForGroupModel(candidate, modelName, channelID) {
+			if (!limited || middleware.TokenModelLimitAllows(allowed, modelName)) && model.IsChannelEnabledForGroupModel(candidate, modelName, channel.id) {
 				return candidate, true
 			}
 		}
@@ -182,16 +195,25 @@ func (l library) createGroup(c *gin.Context) {
 		respondError(c, problem(http.StatusBadRequest, "invalid_asset_request", "Name must contain 1 to 64 characters and description at most 512"))
 		return
 	}
-	if _, ok := allowedChannelGroup(c, l.channelID, ""); !ok {
-		respondError(c, deniedChannel())
+	var loadErr error
+	for _, channelID := range l.channelIDs {
+		channel, err := l.loadChannel(channelID)
+		if err != nil {
+			loadErr = err
+			continue
+		}
+		if _, allowed := allowedChannelGroup(c, channel, ""); !allowed {
+			continue
+		}
+		l.createResource(c, channel, resource{OwnerID: c.GetInt("id"), Kind: kindGroup, Name: input.Name, Description: description}, input, func(ctx context.Context, backend assetProvider, key string) (remoteAsset, error) {
+			return backend.createGroup(ctx, key, input)
+		})
 		return
 	}
-	client, err := l.loadRuty(l.channelID)
-	if err != nil {
-		respondError(c, err)
-		return
+	if loadErr == nil {
+		loadErr = deniedChannel()
 	}
-	l.createResource(c, client, resource{OwnerID: c.GetInt("id"), Kind: kindGroup, Provider: providerRuty, Name: input.Name, Description: description}, "/groups", input)
+	respondError(c, loadErr)
 }
 
 func (l library) createImage(c *gin.Context) {
@@ -215,34 +237,75 @@ func (l library) createImage(c *gin.Context) {
 		return
 	}
 	input.MediaType = "Image"
-	if _, ok := allowedChannelGroup(c, group.ChannelID, ""); !ok {
-		respondError(c, deniedChannel())
-		return
-	}
-	client, err := l.clientFor(group)
+	channel, err := l.clientFor(group)
 	if err != nil {
 		respondError(c, err)
 		return
 	}
-	l.createResource(c, client, resource{OwnerID: group.OwnerID, Kind: kindImage, GroupID: group.ID, Provider: group.Provider, Name: name}, "/groups/"+group.UpstreamID+"/assets", input)
+	if _, ok := allowedChannelGroup(c, channel, ""); !ok {
+		respondError(c, deniedChannel())
+		return
+	}
+	l.createResource(c, channel, resource{OwnerID: group.OwnerID, Kind: kindImage, GroupID: group.ID, Name: name}, input, func(ctx context.Context, backend assetProvider, key string) (remoteAsset, error) {
+		return backend.createImage(ctx, key, group.UpstreamID, input)
+	})
 }
 
-func (l library) createResource(c *gin.Context, client rutyClient, row resource, path string, payload any) {
+func (l library) createResource(c *gin.Context, channel assetChannel, row resource, payload any, submit func(context.Context, assetProvider, string) (remoteAsset, error)) {
 	key, err := idempotencyKey(c)
 	if err != nil {
 		respondError(c, err)
 		return
 	}
-	saved, err := create(l.db.WithContext(c.Request.Context()), c.Request, client, row, path, key, payload)
+	ctx := c.Request.Context()
+	saved, inserted, err := reserveAsset(l.db.WithContext(ctx), channel, row, key, payload)
 	if err != nil {
 		respondError(c, err)
 		return
 	}
+	if saved.UpstreamID == "" {
+		if !inserted && saved.Provider == providerTokenStack {
+			respondError(c, unknownAssetCreate())
+			return
+		}
+		if !channel.matches(saved) {
+			channel, err = l.clientFor(saved)
+			if err != nil {
+				respondError(c, err)
+				return
+			}
+			if _, allowed := allowedChannelGroup(c, channel, ""); !allowed {
+				respondError(c, deniedChannel())
+				return
+			}
+		}
+		remote, err := submit(ctx, channel.backend, saved.RequestKey)
+		writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		db := l.db.WithContext(writeCtx)
+		if err != nil {
+			var p *assetError
+			if saved.Provider == providerTokenStack && errors.As(err, &p) &&
+				(p.status == http.StatusBadRequest || p.status == http.StatusTooManyRequests) {
+				// These rejects did not create a new asset. The same key can retry.
+				if deleteErr := db.Where("id = ? AND upstream_id = ''", saved.ID).Delete(&resource{}).Error; deleteErr != nil {
+					common.SysError("ModelSpan asset could not release a rejected creation")
+				}
+			}
+			respondError(c, err)
+			return
+		}
+		saved, err = finishAsset(db, channel, saved, remote)
+		if err != nil {
+			respondError(c, err)
+			return
+		}
+	}
 	c.JSON(http.StatusCreated, gin.H{"data": view(saved, 0)})
 }
 
-func (l library) clientFor(row resource) (rutyClient, error) {
-	client, err := l.loadRuty(row.ChannelID)
+func (l library) clientFor(row resource) (assetChannel, error) {
+	client, err := l.loadChannel(row.ChannelID)
 	if err != nil {
 		return client, err
 	}
@@ -373,7 +436,7 @@ func (l library) getImage(c *gin.Context) {
 		respondError(c, err)
 		return
 	}
-	remote, err := client.call(c.Request.Context(), http.MethodGet, "/items/"+row.UpstreamID, "", nil)
+	remote, err := client.backend.getImage(c.Request.Context(), row.UpstreamID)
 	if err != nil {
 		respondError(c, err)
 		return
