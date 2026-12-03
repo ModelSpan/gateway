@@ -1,0 +1,185 @@
+package seedanceassets
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pluginkit"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/gin-gonic/gin"
+	"github.com/glebarez/sqlite"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
+)
+
+type assetRoundTripper func(*http.Request) (*http.Response, error)
+
+func (f assetRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestReferenceImageLibrary(t *testing.T) {
+	const groupUpstream = "181d507e-256b-481b-9c49-b6de4a925a17"
+	const imageUpstream = "272d507e-256b-481b-9c49-b6de4a925a17"
+	const imageURL = "https://example.com/reference.png"
+	const key = "test-channel-credential"
+	const videoPath = "/v1/videos"
+	const groupPath = assetPrefix + "/groups"
+
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	previousDB, previousCache := model.DB, common.MemoryCacheEnabled
+	model.DB, common.MemoryCacheEnabled = db, true
+	t.Cleanup(func() { model.DB, common.MemoryCacheEnabled = previousDB, previousCache; _ = sqlDB.Close() })
+	require.NoError(t, db.AutoMigrate(&resource{}, &model.Ability{}, &model.Channel{}))
+	require.NoError(t, db.Create(&model.Channel{Id: 14, Status: common.ChannelStatusEnabled, Group: "default", Models: seedanceModel}).Error)
+	require.NoError(t, db.Create(&model.Ability{Group: "default", Model: seedanceModel, ChannelId: 14, Enabled: true}).Error)
+	model.InitChannelCache()
+
+	groupCreates := 0
+	const upstreamURL = "https://www.ruty.ai"
+	upstream := &http.Client{Transport: assetRoundTripper(func(req *http.Request) (*http.Response, error) {
+		w := httptest.NewRecorder()
+		assert.Equal(t, "Bearer "+key, req.Header.Get("Authorization"))
+		w.Header().Set("Content-Type", "application/json")
+		switch req.Method + " " + req.URL.Path {
+		case "POST " + groupPath:
+			groupCreates++
+			assert.Len(t, req.Header.Get("Idempotency-Key"), 64)
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"data":{"id":"` + groupUpstream + `"}}`))
+		case "POST " + groupPath + "/" + groupUpstream + "/assets":
+			var payload imageInput
+			assert.NoError(t, json.NewDecoder(req.Body).Decode(&payload))
+			assert.Equal(t, "Image", payload.MediaType)
+			assert.Equal(t, imageURL, payload.URL)
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"data":{"id":"` + imageUpstream + `","media_type":"Image","status":"processing"}}`))
+		case "GET " + assetPrefix + "/items/" + imageUpstream:
+			_, _ = w.Write([]byte(`{"data":{"id":"` + imageUpstream + `","media_type":"Image","status":"active","uri":"asset://` + imageUpstream + `"}}`))
+		default:
+			t.Errorf("Unexpected asset request: %s %s", req.Method, req.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+		return w.Result(), nil
+	})}
+	client := rutyClient{14, digest(key), upstreamURL, key, upstream}
+	lib := library{db, 14, func(int) (rutyClient, error) { return client, nil }}
+
+	pluginSource, err := os.ReadFile("../ruty/plugin.js")
+	require.NoError(t, err)
+	plugin, err := pluginkit.CompilePlugin(string(pluginSource), pluginkit.Options{})
+	require.NoError(t, err)
+	ctx := context.Background()
+
+	engine := gin.New()
+	owner := 1
+	engine.Use(func(c *gin.Context) {
+		c.Set("id", owner)
+		common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
+		defer common.CleanupBodyStorage(c)
+		c.Next()
+	})
+	lib.routes(engine.Group(assetPrefix))
+	engine.POST(videoPath, lib.prepareVideo, func(c *gin.Context) {
+		var body map[string]any
+		require.NoError(t, common.UnmarshalBodyReusable(c, &body))
+		pin, pinned, _ := service.GetChannelConstraints(c).ResolvedPin()
+		if pinned {
+			assert.Equal(t, 14, pin.ChannelId)
+			assert.True(t, service.GetChannelConstraints(c).SuppressesRetry())
+		}
+		headers := pluginkit.ClientRequestHeaders(c.Request.Header)
+		if _, references := body["image_urls"]; references {
+			assert.NotEmpty(t, headers[checkedImagesHeader])
+		}
+		decoded, err := plugin.CallProtocolDecode(ctx, 0, "openai_video", pluginkit.ProtocolRequestContext{
+			RouteRequestContext: pluginkit.RouteRequestContext{Body: map[string]any{"kind": "json", "value": body}, Headers: headers},
+			Protocol:            "openai_video", Operation: "create", Model: seedanceModel,
+		})
+		require.NoError(t, err)
+		driver := map[string]any{"model": seedanceModel, "baseUrl": upstreamURL, "apiKey": key, "publicTaskId": "task_test", "requestBody": decoded.Result["requestBody"], "requestHeaders": headers}
+		var descriptor struct{ Body map[string]any }
+		require.NoError(t, plugin.Engine.CallJSONInto(ctx, &descriptor, "buildSubmitRequest", driver))
+		var usage map[string]any
+		require.NoError(t, plugin.Engine.CallJSONInto(ctx, &usage, "extractUsage", driver))
+		assert.Equal(t, map[string]any{"seconds": float64(5), "resolution": "720p"}, usage)
+		if pinned {
+			driver["apiKey"] = "other-account"
+			require.ErrorContains(t, plugin.Engine.CallJSONInto(ctx, &descriptor, "buildSubmitRequest", driver), "not verified")
+		}
+		c.JSON(http.StatusOK, descriptor.Body)
+	})
+	request := func(method, path, body, idempotency string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(checkedImagesHeader, "client-supplied-marker")
+		if idempotency != "" {
+			req.Header.Set("Idempotency-Key", idempotency)
+		}
+		engine.ServeHTTP(w, req)
+		return w
+	}
+	result := func(w *httptest.ResponseRecorder, status int) resourceView {
+		t.Helper()
+		require.Equal(t, status, w.Code, w.Body.String())
+		var response struct{ Data resourceView }
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+		return response.Data
+	}
+
+	group := result(request(http.MethodPost, groupPath, `{"name":"Scene"}`, "group-key"), http.StatusCreated)
+	assert.NotEqual(t, groupUpstream, group.ID)
+	replay := result(request(http.MethodPost, groupPath, `{"name":"Scene"}`, "group-key"), http.StatusCreated)
+	assert.Equal(t, group.ID, replay.ID)
+	assert.Equal(t, 1, groupCreates)
+	assert.Equal(t, http.StatusConflict, request(http.MethodPost, groupPath, `{"name":"Other"}`, "group-key").Code)
+	members := groupPath + "/" + group.ID + "/assets"
+	image := result(request(http.MethodPost, members, `{"url":"`+imageURL+`"}`, "image-key"), http.StatusCreated)
+	assert.Equal(t, "processing", image.Status)
+	assert.NotEqual(t, imageUpstream, image.ID)
+	read := assetPrefix + "/items/" + image.ID
+	localURI := assetScheme + image.ID
+	video := `{"model":"seedance-2-5","prompt":"An owl crosses the frame","seconds":5,"resolution":"720p"`
+	reference := video + `,"image_urls":["` + localURI + `","` + imageURL + `"]}`
+	assert.Equal(t, http.StatusConflict, request(http.MethodPost, videoPath, reference, "").Code)
+	active := result(request(http.MethodGet, read, "", ""), http.StatusOK)
+	require.NotNil(t, active.URI)
+	assert.Equal(t, localURI, *active.URI)
+	listing := request(http.MethodGet, groupPath, "", "")
+	require.Equal(t, http.StatusOK, listing.Code, listing.Body.String())
+	assert.Contains(t, listing.Body.String(), `"asset_count":1`)
+	assert.NotContains(t, listing.Body.String(), groupUpstream)
+
+	owner = 2
+	assert.Equal(t, http.StatusNotFound, request(http.MethodGet, read, "", "").Code)
+	assert.Equal(t, http.StatusNotFound, request(http.MethodGet, members, "", "").Code)
+	assert.Equal(t, http.StatusNotFound, request(http.MethodPost, videoPath, reference, "").Code)
+	assert.Equal(t, http.StatusNotFound, request(http.MethodPost, videoPath, video+`,"image_urls":["asset://`+imageUpstream+`"]}`, "").Code)
+	owner = 1
+	before := client.accountHash
+	client.accountHash = digest("other-account")
+	assert.Equal(t, http.StatusServiceUnavailable, request(http.MethodPost, videoPath, reference, "").Code)
+	client.accountHash = before
+	assert.Equal(t, http.StatusBadRequest, request(http.MethodPost, videoPath, video+`,"image_urls":["https://127.0.0.1/test.png"]}`, "").Code)
+	response := request(http.MethodPost, videoPath, reference, "")
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	assert.Contains(t, response.Body.String(), `"mode":"reference"`)
+	assert.Contains(t, response.Body.String(), `"asset://`+imageUpstream+`"`)
+	assert.Contains(t, response.Body.String(), `"`+imageURL+`"`)
+	response = request(http.MethodPost, videoPath, video+"}", "")
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	assert.NotContains(t, response.Body.String(), "image_urls")
+	assert.NotContains(t, response.Body.String(), `"mode"`)
+}

@@ -87,6 +87,7 @@
       <a href="#conventions">通用约定</a>
       <a href="#models">查询模型</a>
       <a href="#submit">提交任务</a>
+      <a href="#assets">参考图和素材库</a>
       <a href="#result">查询任务</a>
       <a href="#download">下载视频</a>
       <a href="#usage">查询额度与计费</a>
@@ -95,7 +96,7 @@
     </nav>
     <main>
       <h1>Seedance 视频生成 API</h1>
-      <p class="intro">从 ModelSpan 提交文生视频任务、跟踪生成进度、下载成片和查询密钥用量。</p>
+      <p class="intro">从 ModelSpan 提交视频生成任务、使用参考图和素材库、跟踪进度并下载成片。</p>
       <div class="base">
         <small>API 域名</small>
         <code>https://tk12.karsop.cn</code>
@@ -175,7 +176,7 @@ export MODELSPAN_API_KEY="sk-替换为你的完整密钥"</code></pre>
 
       <section id="submit" aria-labelledby="submit-title">
         <h2 id="submit-title">提交视频任务</h2>
-        <p>向 <code>POST /v1/videos</code> 发送 JSON，并设置 <code>Content-Type: application/json</code>。当前 Seedance 渠道接收文字提示词，每次生成一个视频。</p>
+        <p>向 <code>POST /v1/videos</code> 发送 JSON，并设置 <code>Content-Type: application/json</code>。每次生成一个视频。<code>seedance-2-5</code> 可选用参考图。</p>
         <div class="table-scroll" tabindex="0" aria-label="提交任务的请求参数">
           <table>
             <thead><tr><th scope="col">字段</th><th scope="col">类型</th><th scope="col">必填</th><th scope="col">规则</th></tr></thead>
@@ -214,6 +215,33 @@ export MODELSPAN_API_KEY="sk-替换为你的完整密钥"</code></pre>
         </figure>
         <p>收到 HTTP 200 后，将 <code>id</code> 与你自己的业务订单关联。这里的成功表示任务已提交，成片由后续查询确认。</p>
         <p class="note">提交连接超时且未收到任务 ID 时，先在<a href="/usage-logs">使用日志</a>中核对或联系管理员。再次提交可能创建另一个计费任务。</p>
+      </section>
+
+      <section id="assets" aria-labelledby="assets-title">
+        <h2 id="assets-title">参考图和素材库</h2>
+        <p><code>seedance-2-5</code> 支持在 <code>POST /v1/videos</code> 的 <code>image_urls</code> 中传入 1–9 张参考图。临时用图可直接传公开 HTTPS 链接。重复使用同一张图时，先注册到素材库，再传素材的 <code>asset://</code> 地址。两种地址可以混用。</p>
+        <pre><code>{
+  "model": "seedance-2-5",
+  "prompt": "镜头跟随参考图里的角色沿湖边行走",
+  "seconds": 5,
+  "resolution": "720p",
+  "image_urls": ["https://cdn.example.com/character.png"]
+}</code></pre>
+        <p>素材接口使用同一把 ModelSpan API Key。创建请求使用 JSON，建议每次创建提供一个新的 <code>Idempotency-Key</code>。超时重试时重复使用原来的键和请求体。</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>方法和路径</th><th>用途</th></tr></thead>
+            <tbody>
+              <tr><td><code>POST /v1/seedance/assets/groups</code></td><td>建组。传 <code>name</code>，可选 <code>description</code>。HTTP 201，组 ID 在 <code>data.id</code>。</td></tr>
+              <tr><td><code>GET /v1/seedance/assets/groups</code></td><td>列出自己的素材组。可传 <code>page</code>、<code>page_size</code>。</td></tr>
+              <tr><td><code>GET /v1/seedance/assets/groups/{id}</code></td><td>查看组信息及素材数量。</td></tr>
+              <tr><td><code>POST /v1/seedance/assets/groups/{id}/assets</code></td><td>注册图片。传 <code>url</code>，可选 <code>name</code> 和 <code>media_type: "Image"</code>。HTTP 201，素材 ID 在 <code>data.id</code>。</td></tr>
+              <tr><td><code>GET /v1/seedance/assets/groups/{id}/assets</code></td><td>分页列出组里的图片和最近一次查询到的状态。</td></tr>
+              <tr><td><code>GET /v1/seedance/assets/items/{id}</code></td><td>刷新处理状态。<code>active</code> 时，将 <code>data.uri</code> 填入 <code>image_urls</code>。</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>素材状态为 <code>processing</code> 时继续轮询，<code>failed</code> 时检查图片链接和文件后重新注册。素材按账号隔离，别的账号查询或引用会返回 HTTP 404。</p>
       </section>
 
       <section id="result" aria-labelledby="result-title">
@@ -377,7 +405,7 @@ print("视频已保存为 modelspan-video.mp4")</code></pre>
         <h3>接入时容易遇到的情况</h3>
         <dl>
           <dt>查询 HTTP 200，视频却还没生成</dt><dd>HTTP 200 表示查到任务。到 <code>completed</code> 后再下载，遇到 <code>failed</code> 则停止轮询。</dd>
-          <dt>请求里有参考素材或画幅字段</dt><dd>当前文生视频渠道按请求参数表处理。请只发送表内的 JSON 字段。</dd>
+          <dt>参考图无法使用</dt><dd>确认模型是 <code>seedance-2-5</code>。如果使用 <code>asset://</code>，先通过素材查询接口确认状态为 <code>active</code>。</dd>
           <dt>任务长时间停在同一状态</dt><dd>记录模型、任务 ID、提交时间和最近一次响应，联系管理员排查。请求日志中请遮盖密钥和带签名的媒体链接。</dd>
         </dl>
       </section>
