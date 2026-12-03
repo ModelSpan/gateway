@@ -172,7 +172,7 @@ export MODELSPAN_API_KEY="sk-替换为你的完整密钥"</code></pre>
             </tbody>
           </table>
         </div>
-        <p class="note">实际可用模型随密钥的权限和分组变化。模型 ID 请从接口复制。</p>
+        <p class="note">实际可用的模型和分辨率取决于密钥的权限和分组。同一模型在不同分组可用的分辨率可能不同，只有开通 <code>4k</code> 的分组才能提交该档位。</p>
       </section>
 
       <section id="submit" aria-labelledby="submit-title">
@@ -270,7 +270,8 @@ export MODELSPAN_API_KEY="sk-替换为你的完整密钥"</code></pre>
             </tbody>
           </table>
         </div>
-        <p>素材状态为 <code>processing</code> 时继续轮询，<code>failed</code> 时检查图片链接和文件后重新注册。同一单需要引用多张已注册图片时，建议从同一个素材组选取，也可搭配公网图片链接。</p>
+        <p>素材状态为 <code>processing</code> 时继续轮询，<code>failed</code> 时检查图片链接和文件后重新注册。</p>
+        <p>使用 <code>asset://</code> 生成视频时，ModelSpan 会自动使用素材所属的线路。建议用同一把密钥建组、注册图片和生成视频。换用同账号的其他密钥时，请确认其分组有权使用该素材线路和所选模型。同一单需要引用多张已注册图片时，建议从同一个素材组选取，也可搭配公网图片链接。</p>
       </section>
 
       <section id="result" aria-labelledby="result-title">
@@ -464,6 +465,9 @@ print("视频已保存为 modelspan-video.mp4")</code></pre>
               <tr><td>400 · <code>task_not_exist</code></td><td>核对任务 ID，并使用提交任务的账户。查询路径使用 <code>/v1/videos/{id}</code>。</td></tr>
               <tr><td>401 · 鉴权失败</td><td>检查 Bearer 头、<code>sk-</code> 前缀、密钥完整性、状态和有效期。</td></tr>
               <tr><td>403 · 权限或额度限制</td><td>核对账户状态、模型分组、IP 白名单和可用额度，并查看错误信息。</td></tr>
+              <tr><td>409 · <code>asset_not_ready</code></td><td>查询素材状态。若为 <code>processing</code>，等到 <code>active</code> 后再提交视频。若为 <code>failed</code>，请检查图片链接和文件后重新注册。</td></tr>
+              <tr><td>403 · <code>asset_channel_forbidden</code></td><td>确认当前密钥的分组有权使用素材所属的线路，并已开通所选模型。</td></tr>
+              <tr><td>400 · <code>incompatible_asset_accounts</code></td><td>本次引用的素材不能一起使用。请将需要搭配的图片注册到同一个素材组，使用该组返回的素材 URI 重新提交。</td></tr>
               <tr><td>400 / 404 / 410 · 视频内容不可获取</td><td>确认任务为 <code>completed</code>。若产物已不可用，保留任务 ID 联系管理员。</td></tr>
               <tr><td>429 · 请求过多</td><td>降低并发或放慢查询。响应有 <code>Retry-After</code> 时按其提示等待。</td></tr>
               <tr><td>5xx 或连接超时</td><td>对查询请求稍后退避重试。提交结果不明确时先核对有无任务记录，再决定是否重提。</td></tr>
