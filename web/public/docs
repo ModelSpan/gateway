@@ -156,7 +156,7 @@ export MODELSPAN_API_KEY="sk-替换为你的完整密钥"</code></pre>
   "success": true,
   "data": [
     { "id": "seedance-2-5", "object": "model" },
-    { "id": "seedance-2-0-fast", "object": "model" }
+    { "id": "seedance-2-0", "object": "model" }
   ]
 }</code></pre>
         </figure>
@@ -165,19 +165,16 @@ export MODELSPAN_API_KEY="sk-替换为你的完整密钥"</code></pre>
             <thead><tr><th scope="col">模型 ID</th><th scope="col">时长</th><th scope="col">默认时长</th><th scope="col">可选分辨率</th></tr></thead>
             <tbody>
               <tr><td><code>seedance-2-5</code></td><td>4–30 秒</td><td>5 秒</td><td>480p、720p、1080p、4k</td></tr>
-              <tr><td><code>seedance-2-5-flash</code></td><td>4–30 秒</td><td>5 秒</td><td>480p、720p、1080p</td></tr>
-              <tr><td><code>seedance-2-0</code></td><td>4–15 秒</td><td>4 秒</td><td>480p、720p、1080p、4k</td></tr>
-              <tr><td><code>seedance-2-0-fast</code></td><td>4–15 秒</td><td>4 秒</td><td>480p、720p</td></tr>
-              <tr><td><code>seedance-2-0-mini</code></td><td>4–15 秒</td><td>4 秒</td><td>480p、720p</td></tr>
+              <tr><td><code>seedance-2-0</code></td><td>4–15 秒</td><td>4 秒</td><td>480p、720p、1080p</td></tr>
             </tbody>
           </table>
         </div>
-        <p class="note">实际可用的模型和分辨率取决于密钥的权限和分组。同一模型在不同分组可用的分辨率可能不同，只有开通 <code>4k</code> 的分组才能提交该档位。</p>
+        <p class="note">提交前用 <code>GET /v1/models</code> 确认当前密钥可以访问所选模型。生成 4K 视频请使用 <code>seedance-2-5</code> 并设置 <code>"resolution": "4k"</code>。</p>
       </section>
 
       <section id="submit" aria-labelledby="submit-title">
         <h2 id="submit-title">提交视频任务</h2>
-        <p>向 <code>POST /v1/videos</code> 发送 JSON，并设置 <code>Content-Type: application/json</code>。每次生成一个视频。模型表中的五个 Seedance 型号均可选用参考图。</p>
+        <p>向 <code>POST /v1/videos</code> 发送 JSON，并设置 <code>Content-Type: application/json</code>。每次生成一个视频，两个模型均支持参考图。</p>
         <div class="table-scroll" tabindex="0" aria-label="提交任务的请求参数">
           <table>
             <thead><tr><th scope="col">字段</th><th scope="col">类型</th><th scope="col">必填</th><th scope="col">规则</th></tr></thead>
@@ -193,15 +190,15 @@ export MODELSPAN_API_KEY="sk-替换为你的完整密钥"</code></pre>
           </table>
         </div>
         <figure>
-          <figcaption>请求 · 生成 5 秒、720p 视频</figcaption>
+          <figcaption>请求 · 生成 4 秒、4K 视频</figcaption>
           <pre><code>curl --fail-with-body -sS "$MODELSPAN_ORIGIN/v1/videos" \
   -H "Authorization: Bearer $MODELSPAN_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "model": "seedance-2-5",
     "prompt": "雨后的街道倒映暖色灯光，镜头缓慢向前移动。",
-    "seconds": 5,
-    "resolution": "720p"
+    "seconds": 4,
+    "resolution": "4k"
   }'</code></pre>
         </figure>
         <figure>
@@ -221,7 +218,7 @@ export MODELSPAN_API_KEY="sk-替换为你的完整密钥"</code></pre>
 
       <section id="assets" aria-labelledby="assets-title">
         <h2 id="assets-title">参考图和素材库</h2>
-        <p>在 <code>POST /v1/videos</code> 的 <code>image_urls</code> 中传入参考图。<code>seedance-2-0</code>、<code>seedance-2-0-fast</code>、<code>seedance-2-0-mini</code> 最多 9 张，<code>seedance-2-5</code> 最多 30 张。<code>seedance-2-5-flash</code> 在 480p 和 720p 时最多 30 张，在 1080p 时最多 10 张。临时用图可直接传公开 HTTPS 链接。重复使用同一张图时，先注册到素材库，再传素材的 <code>asset://</code> 地址。两种地址可以混用。</p>
+        <p>在 <code>POST /v1/videos</code> 的 <code>image_urls</code> 中传入参考图。<code>seedance-2-0</code> 最多 9 张，<code>seedance-2-5</code> 最多 30 张。临时用图可直接传公开 HTTPS 链接。重复使用同一张图时，先注册到素材库，再传素材的 <code>asset://</code> 地址。两种地址可以混用。</p>
         <h3>素材托管与访问</h3>
         <p>注册素材时，ModelSpan 使用的第三方托管服务会从你提供的公开 HTTPS 地址拉取、处理并存储图片。ModelSpan 保存素材归属和引用映射。建组、注册、查询和生成请求均使用 ModelSpan 的域名和 API Key。</p>
         <p><code>data.uri</code> 是 ModelSpan 返回的 <code>asset://</code> 引用，只用于 API 调用。预览原图时可使用你原先提供的 HTTPS 地址。同一账号下的密钥可访问该账号的素材。其他账号查询或引用时会收到 HTTP 404。</p>
@@ -244,7 +241,7 @@ export MODELSPAN_API_KEY="sk-替换为你的完整密钥"</code></pre>
         <figure>
           <figcaption>生成请求 · 同时使用素材库图片和公开 HTTPS 图片</figcaption>
           <pre><code>{
-  "model": "seedance-2-0-mini",
+  "model": "seedance-2-0",
   "prompt": "镜头跟随参考图里的角色沿湖边行走",
   "seconds": 5,
   "resolution": "720p",
@@ -300,11 +297,10 @@ curl --fail-with-body -sS "$MODELSPAN_ORIGIN/v1/videos/$VIDEO_ID" \
   "progress": 100,
   "created_at": 1796214600,
   "completed_at": 1796214680,
-  "video_url": "https://media.example.com/result.mp4",
-  "delivery_video_url": "https://media.example.com/delivery.mp4"
+  "video_url": "/v1/videos/YOUR_VIDEO_ID/content"
 }</code></pre>
         </figure>
-        <p><code>video_url</code> 与 <code>delivery_video_url</code> 按生成结果返回。上面的链接仅用于说明结构。遇到以 <code>/v1/videos/</code> 开头的下载路径，请拼接网关域名。程序应在任务完成后保存结果，优先使用下方的网关接口下载。</p>
+        <p>任务完成后，<code>video_url</code> 返回 ModelSpan 下载路径。将它与接入域名拼接，使用提交任务的 API Key 下载成片。</p>
       </section>
 
       <section id="download" aria-labelledby="download-title">
@@ -356,7 +352,7 @@ curl --fail-with-body -sS "$MODELSPAN_ORIGIN/v1/videos/$VIDEO_ID" \
           <figcaption>请求 · 视频账单列表和单笔明细</figcaption>
           <pre><code>curl --fail-with-body -sS --get "$MODELSPAN_ORIGIN/v1/billing/usage" \
   -H "Authorization: Bearer $MODELSPAN_API_KEY" \
-  --data-urlencode 'model=seedance-2-0-mini' \
+  --data-urlencode 'model=seedance-2-0' \
   --data-urlencode 'page=1' \
   --data-urlencode 'page_size=20'
 
@@ -365,22 +361,16 @@ curl --fail-with-body -sS "$MODELSPAN_ORIGIN/v1/billing/usage/$VIDEO_ID" \
         </figure>
         <p>列表返回 <code>data.items</code>、<code>data.page</code>、<code>data.page_size</code> 和 <code>data.total</code>，按任务创建时间倒序排列。<code>page</code> 从 1 开始。<code>page_size</code> 默认 20，范围 1–100。可按模型 ID 精确筛选，也可用 Unix 秒设置 <code>start_time</code>（含）和 <code>end_time</code>（不含）。</p>
         <figure>
-          <figcaption>HTTP 200 · 单笔账单</figcaption>
+          <figcaption>HTTP 200 · 单笔账单节选</figcaption>
           <pre><code>{
   "data": {
     "task_id": "task_K9Qw2m4D7xP3v8HsZa51n6Re0cTfUYgb",
-    "model": "seedance-2-0-mini",
+    "model": "seedance-2-0",
     "task_status": "completed",
     "billing_status": "settled",
     "created_at": 1796265600,
     "completed_at": 1796265645,
-    "currency": "USD",
-    "precharged_quota": 125000,
-    "charged_quota": 125000,
-    "refunded_quota": 0,
-    "precharged_usd": "0.25",
-    "charged_usd": "0.25",
-    "refunded_usd": "0"
+    "currency": "USD"
   }
 }</code></pre>
         </figure>
