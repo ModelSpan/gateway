@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="ModelSpan Seedance 视频 API 接口手册，涵盖鉴权、模型参数、提交任务、查询结果、下载、额度和错误排查。">
   <link rel="canonical" href="https://tk12.karsop.cn/docs">
+  <link rel="icon" type="image/x-icon" sizes="16x16 32x32 48x48 64x64" href="/favicon.ico?v=modelspan-1">
   <title>Seedance 视频生成 API · ModelSpan</title>
   <style>
     :root {
