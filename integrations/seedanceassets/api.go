@@ -13,6 +13,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/integrations/videobilling"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
@@ -64,13 +65,14 @@ func configuredLibrary() library {
 	return library{model.DB, common.GetEnvOrDefault("MODELSPAN_RUTY_ASSET_CHANNEL", 0), configuredRuty}
 }
 
-// Register installs public asset routes and prevents clients from supplying the
-// private marker used between the video preflight and the task plugin.
+// Register is the existing ModelSpan route hook. Asset routes additionally
+// prevent clients from supplying the private video preflight marker.
 func Register(engine *gin.Engine) error {
 	engine.Use(func(c *gin.Context) {
 		c.Request.Header.Del(checkedImagesHeader)
 		c.Next()
 	})
+	videobilling.Register(engine)
 	lib := configuredLibrary()
 	if lib.channelID <= 0 {
 		return nil

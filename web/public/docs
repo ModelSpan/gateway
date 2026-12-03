@@ -96,7 +96,7 @@
     </nav>
     <main>
       <h1>Seedance 视频生成 API</h1>
-      <p class="intro">从 ModelSpan 提交视频生成任务、使用参考图和素材库、跟踪进度并下载成片。</p>
+      <p class="intro">从 ModelSpan 提交视频生成任务、使用参考图和素材库、查询账单并下载成片。</p>
       <div class="base">
         <small>API 域名</small>
         <code>https://tk12.karsop.cn</code>
@@ -134,6 +134,7 @@ export MODELSPAN_API_KEY="sk-替换为你的完整密钥"</code></pre>
               <tr><td><a href="#result"><code>GET /v1/videos/{id}</code></a></td><td>HTTP 200，顶层返回任务对象。通过 <code>status</code> 判断生成结果。</td></tr>
               <tr><td><a href="#download"><code>GET /v1/videos/{id}/content</code></a></td><td>HTTP 200 或 206，响应体为视频字节。<code>HEAD</code> 可检查响应头。</td></tr>
               <tr><td><a href="#usage"><code>GET /api/usage/token/</code></a></td><td>HTTP 200 且 <code>code: true</code>，额度信息在 <code>data</code> 对象。</td></tr>
+              <tr><td><a href="#video-billing"><code>GET /v1/billing/usage</code><br><code>GET /v1/billing/usage/{task_id}</code></a></td><td>HTTP 200，账单列表在 <code>data.items</code>，单笔明细在 <code>data</code>。</td></tr>
             </tbody>
           </table>
         </div>
@@ -348,7 +349,46 @@ curl --fail-with-body -sS "$MODELSPAN_ORIGIN/v1/videos/$VIDEO_ID" \
           <dt>有效期</dt><dd><code>expires_at</code> 为 Unix 秒。<code>0</code> 表示密钥未设置过期时间。</dd>
           <dt>账户额度</dt><dd>密钥打开「允许查询用户额度」后，响应会额外包含 <code>data.user_quota</code>。</dd>
         </dl>
-        <p>提交前，在<a href="/pricing">模型广场</a>按模型、分组和参数查看当期价格。任务的实际用量与扣费以<a href="/usage-logs">使用日志</a>为准。</p>
+        <h3 id="video-billing">视频任务账单</h3>
+        <p><code>GET /v1/billing/usage</code> 查询提交密钥名下的视频任务账单。<code>GET /v1/billing/usage/{task_id}</code> 查询单笔账单，使用创建视频时返回的 <code>id</code>。即使属于同一账户，也要用提交任务的那把密钥查询。查询本身不扣额度。</p>
+        <figure>
+          <figcaption>请求 · 视频账单列表和单笔明细</figcaption>
+          <pre><code>curl --fail-with-body -sS --get "$MODELSPAN_ORIGIN/v1/billing/usage" \
+  -H "Authorization: Bearer $MODELSPAN_API_KEY" \
+  --data-urlencode 'model=seedance-2-0-mini' \
+  --data-urlencode 'page=1' \
+  --data-urlencode 'page_size=20'
+
+curl --fail-with-body -sS "$MODELSPAN_ORIGIN/v1/billing/usage/$VIDEO_ID" \
+  -H "Authorization: Bearer $MODELSPAN_API_KEY"</code></pre>
+        </figure>
+        <p>列表返回 <code>data.items</code>、<code>data.page</code>、<code>data.page_size</code> 和 <code>data.total</code>，按任务创建时间倒序排列。<code>page</code> 从 1 开始。<code>page_size</code> 默认 20，范围 1–100。可按模型 ID 精确筛选，也可用 Unix 秒设置 <code>start_time</code>（含）和 <code>end_time</code>（不含）。</p>
+        <figure>
+          <figcaption>HTTP 200 · 单笔账单</figcaption>
+          <pre><code>{
+  "data": {
+    "task_id": "task_K9Qw2m4D7xP3v8HsZa51n6Re0cTfUYgb",
+    "model": "seedance-2-0-mini",
+    "task_status": "completed",
+    "billing_status": "settled",
+    "created_at": 1796265600,
+    "completed_at": 1796265645,
+    "currency": "USD",
+    "precharged_quota": 125000,
+    "charged_quota": 125000,
+    "refunded_quota": 0,
+    "precharged_usd": "0.25",
+    "charged_usd": "0.25",
+    "refunded_usd": "0"
+  }
+}</code></pre>
+        </figure>
+        <dl>
+          <dt>账单金额</dt><dd><code>precharged</code> 是提交时计入的金额，<code>charged</code> 是结算后的净扣费，<code>refunded</code> 是已退回的金额。<code>*_quota</code> 为整数平台额度。<code>*_usd</code> 为十进制字符串，按该任务保存的换算比例返回。记录不足的金额为 <code>null</code>。<code>0</code> 表示已确认金额为零。</dd>
+          <dt>账单状态</dt><dd><code>pending</code> 等待结算，<code>settled</code> 已结算，<code>refunded</code> 已全额退款，<code>refund_pending</code> 表示失败任务的退款尚未确认，<code>unknown</code> 表示当前记录不足以核实账单。</dd>
+          <dt>查询错误</dt><dd>筛选参数不合法时返回 HTTP 400。任务不存在或不属于这把密钥时，单笔查询统一返回 HTTP 404。</dd>
+        </dl>
+        <p>提交前可在<a href="/pricing">模型广场</a>查看当前价格。也可在<a href="/usage-logs">使用日志</a>查看账户的用量和扣费。</p>
       </section>
 
       <section id="python" aria-labelledby="python-title">
