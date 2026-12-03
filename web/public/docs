@@ -221,15 +221,42 @@ export MODELSPAN_API_KEY="sk-替换为你的完整密钥"</code></pre>
       <section id="assets" aria-labelledby="assets-title">
         <h2 id="assets-title">参考图和素材库</h2>
         <p>在 <code>POST /v1/videos</code> 的 <code>image_urls</code> 中传入参考图。<code>seedance-2-0</code>、<code>seedance-2-0-fast</code>、<code>seedance-2-0-mini</code> 最多 9 张，<code>seedance-2-5</code> 最多 30 张。<code>seedance-2-5-flash</code> 在 480p 和 720p 时最多 30 张，在 1080p 时最多 10 张。临时用图可直接传公开 HTTPS 链接。重复使用同一张图时，先注册到素材库，再传素材的 <code>asset://</code> 地址。两种地址可以混用。</p>
-        <pre><code>{
-  "model": "seedance-2-5",
+        <h3>素材托管与访问</h3>
+        <p>注册素材时，ModelSpan 使用的第三方托管服务会从你提供的公开 HTTPS 地址拉取、处理并存储图片。ModelSpan 保存素材归属和引用映射。建组、注册、查询和生成请求均使用 ModelSpan 的域名和 API Key。</p>
+        <p><code>data.uri</code> 是 ModelSpan 返回的 <code>asset://</code> 引用，只用于 API 调用。预览原图时可使用你原先提供的 HTTPS 地址。同一账号下的密钥可访问该账号的素材。其他账号查询或引用时会收到 HTTP 404。</p>
+        <h3>注册并生成</h3>
+        <ol>
+          <li>调用 <code>POST /v1/seedance/assets/groups</code>，发送 <code>{"name":"我的参考图"}</code>，保存返回的组 <code>data.id</code>。</li>
+          <li>调用 <code>POST /v1/seedance/assets/groups/{id}/assets</code>，发送 <code>{"url":"https://cdn.example.com/character.png","name":"角色参考"}</code>，保存返回的素材 <code>data.id</code>。</li>
+          <li>使用素材 ID 调用 <code>GET /v1/seedance/assets/items/{id}</code>。当 <code>data.status</code> 为 <code>active</code> 时，复制 <code>data.uri</code> 到生成请求的 <code>image_urls</code>。</li>
+        </ol>
+        <figure>
+          <figcaption>查询素材 · 可引用时的响应节选</figcaption>
+          <pre><code>{
+  "data": {
+    "id": "550e8400-e29b-41d4-a716-446655440000",
+    "status": "active",
+    "uri": "asset://550e8400-e29b-41d4-a716-446655440000"
+  }
+}</code></pre>
+        </figure>
+        <figure>
+          <figcaption>生成请求 · 同时使用素材库图片和公开 HTTPS 图片</figcaption>
+          <pre><code>{
+  "model": "seedance-2-0-mini",
   "prompt": "镜头跟随参考图里的角色沿湖边行走",
   "seconds": 5,
   "resolution": "720p",
-  "image_urls": ["https://cdn.example.com/character.png"]
+  "image_urls": [
+    "asset://550e8400-e29b-41d4-a716-446655440000",
+    "https://cdn.example.com/lakeside.png"
+  ]
 }</code></pre>
+        </figure>
+        <p>生成提交成功后，保存视频任务 ID，按<a href="#result">任务查询</a>和<a href="#download">下载</a>流程获取 MP4。</p>
+        <h3>素材接口</h3>
         <p>素材接口使用同一把 ModelSpan API Key。创建请求使用 JSON，建议每次创建提供一个新的 <code>Idempotency-Key</code>。超时重试时重复使用原来的键和请求体。</p>
-        <div class="table-wrap">
+        <div class="table-scroll" tabindex="0" aria-label="素材接口列表">
           <table>
             <thead><tr><th>方法和路径</th><th>用途</th></tr></thead>
             <tbody>
@@ -242,7 +269,7 @@ export MODELSPAN_API_KEY="sk-替换为你的完整密钥"</code></pre>
             </tbody>
           </table>
         </div>
-        <p>素材状态为 <code>processing</code> 时继续轮询，<code>failed</code> 时检查图片链接和文件后重新注册。素材按账号隔离，别的账号查询或引用会返回 HTTP 404。</p>
+        <p>素材状态为 <code>processing</code> 时继续轮询，<code>failed</code> 时检查图片链接和文件后重新注册。</p>
       </section>
 
       <section id="result" aria-labelledby="result-title">
