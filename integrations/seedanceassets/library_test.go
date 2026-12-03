@@ -3,6 +3,7 @@ package seedanceassets
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -52,10 +53,23 @@ func TestReferenceImageLibrary(t *testing.T) {
 
 	groupCreates := 0
 	const upstreamURL = "https://www.ruty.ai"
+	const privateDetail = "Ruty diagnostics: " + upstreamURL + "/assets/" + imageUpstream + " " + key
+	var remoteFailure int
 	upstream := &http.Client{Transport: assetRoundTripper(func(req *http.Request) (*http.Response, error) {
 		w := httptest.NewRecorder()
 		assert.Equal(t, "Bearer "+key, req.Header.Get("Authorization"))
 		w.Header().Set("Content-Type", "application/json")
+		if remoteFailure < 0 {
+			return nil, errors.New(privateDetail)
+		}
+		if remoteFailure > 0 {
+			w.Header().Set("Location", upstreamURL)
+			w.Header().Set("X-Provider-Diagnostic", privateDetail)
+			w.Header().Set("Retry-After", "17")
+			w.WriteHeader(remoteFailure)
+			_ = json.NewEncoder(w).Encode(map[string]string{"message": privateDetail})
+			return w.Result(), nil
+		}
 		switch req.Method + " " + req.URL.Path {
 		case "POST " + groupPath:
 			groupCreates++
@@ -70,7 +84,7 @@ func TestReferenceImageLibrary(t *testing.T) {
 			w.WriteHeader(http.StatusCreated)
 			_, _ = w.Write([]byte(`{"data":{"id":"` + imageUpstream + `","media_type":"Image","status":"processing"}}`))
 		case "GET " + assetPrefix + "/items/" + imageUpstream:
-			_, _ = w.Write([]byte(`{"data":{"id":"` + imageUpstream + `","media_type":"Image","status":"active","uri":"asset://` + imageUpstream + `"}}`))
+			_, _ = w.Write([]byte(`{"data":{"id":"` + imageUpstream + `","media_type":"Image","status":"active","uri":"asset://` + imageUpstream + `","provider":"Ruty","source_url":"` + upstreamURL + `"}}`))
 		default:
 			t.Errorf("Unexpected asset request: %s %s", req.Method, req.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -78,7 +92,13 @@ func TestReferenceImageLibrary(t *testing.T) {
 		return w.Result(), nil
 	})}
 	client := rutyClient{14, digest(key), upstreamURL, key, upstream}
-	lib := library{db, 14, func(int) (rutyClient, error) { return client, nil }}
+	var unavailable bool
+	lib := library{db, 14, func(int) (rutyClient, error) {
+		if unavailable {
+			return configuredRuty(0)
+		}
+		return client, nil
+	}}
 
 	pluginSource, err := os.ReadFile("../ruty/plugin.js")
 	require.NoError(t, err)
@@ -139,6 +159,15 @@ func TestReferenceImageLibrary(t *testing.T) {
 			req.Header.Set("Idempotency-Key", idempotency)
 		}
 		engine.ServeHTTP(w, req)
+		if strings.HasPrefix(path, assetPrefix) {
+			output := strings.ToLower(w.Body.String())
+			assert.NotContains(t, output, "ruty")
+			assert.NotContains(t, output, groupUpstream)
+			assert.NotContains(t, output, imageUpstream)
+			assert.NotContains(t, output, key)
+			assert.Empty(t, w.Header().Get("Location"))
+			assert.Empty(t, w.Header().Get("X-Provider-Diagnostic"))
+		}
 		return w
 	}
 	result := func(w *httptest.ResponseRecorder, status int) resourceView {
@@ -172,7 +201,37 @@ func TestReferenceImageLibrary(t *testing.T) {
 	listing := request(http.MethodGet, groupPath, "", "")
 	require.Equal(t, http.StatusOK, listing.Code, listing.Body.String())
 	assert.Contains(t, listing.Body.String(), `"asset_count":1`)
-	assert.NotContains(t, listing.Body.String(), groupUpstream)
+	assert.Equal(t, http.StatusOK, request(http.MethodGet, groupPath+"/"+group.ID, "", "").Code)
+	assert.Equal(t, http.StatusOK, request(http.MethodGet, members, "", "").Code)
+
+	unavailable = true
+	failure := request(http.MethodGet, read, "", "")
+	assert.Equal(t, http.StatusServiceUnavailable, failure.Code)
+	assert.Contains(t, failure.Body.String(), "The asset service is temporarily unavailable")
+	unavailable = false
+	for _, test := range []struct {
+		given, status int
+		code          string
+	}{
+		{-1, http.StatusBadGateway, "asset_upstream_unavailable"},
+		{http.StatusOK, http.StatusBadGateway, "asset_invalid_upstream_response"},
+		{http.StatusBadRequest, http.StatusBadRequest, "asset_request_rejected"},
+		{http.StatusNotFound, http.StatusNotFound, "asset_not_found"},
+		{http.StatusConflict, http.StatusConflict, "asset_upstream_conflict"},
+		{http.StatusTooManyRequests, http.StatusTooManyRequests, "asset_rate_limit"},
+		{http.StatusServiceUnavailable, http.StatusBadGateway, "asset_upstream_unavailable"},
+	} {
+		remoteFailure = test.given
+		failure = request(http.MethodGet, read, "", "")
+		assert.Equal(t, test.status, failure.Code)
+		assert.Contains(t, failure.Body.String(), test.code)
+		if test.given == http.StatusTooManyRequests {
+			assert.Equal(t, "17", failure.Header().Get("Retry-After"))
+		} else {
+			assert.Empty(t, failure.Header().Get("Retry-After"))
+		}
+	}
+	remoteFailure = 0
 
 	owner = 2
 	assert.Equal(t, http.StatusNotFound, request(http.MethodGet, read, "", "").Code)

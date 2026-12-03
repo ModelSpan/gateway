@@ -55,11 +55,11 @@ func configuredRuty(channelID int) (rutyClient, error) {
 	if err != nil || channel == nil || channel.Status != common.ChannelStatusEnabled ||
 		channel.Type != constant.ChannelTypeTaskPlugin || channel.GetSetting().TaskPluginKey != rutyPlugin ||
 		channel.ChannelInfo.IsMultiKey || channel.Key == "" {
-		return rutyClient{}, problem(http.StatusServiceUnavailable, "asset_account_unavailable", "The Ruty asset account is unavailable")
+		return rutyClient{}, problem(http.StatusServiceUnavailable, "asset_account_unavailable", "The asset service is temporarily unavailable")
 	}
 	base := strings.TrimRight(channel.GetBaseURL(), "/")
 	if base != "https://www.ruty.ai" {
-		return rutyClient{}, problem(http.StatusServiceUnavailable, "asset_account_unavailable", "The Ruty asset account is unavailable")
+		return rutyClient{}, problem(http.StatusServiceUnavailable, "asset_account_unavailable", "The asset service is temporarily unavailable")
 	}
 	return rutyClient{channel.Id, digest(channel.Key), base, channel.Key, rutyHTTP}, nil
 }
