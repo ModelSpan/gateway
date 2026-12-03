@@ -176,7 +176,7 @@ export MODELSPAN_API_KEY="sk-替换为你的完整密钥"</code></pre>
 
       <section id="submit" aria-labelledby="submit-title">
         <h2 id="submit-title">提交视频任务</h2>
-        <p>向 <code>POST /v1/videos</code> 发送 JSON，并设置 <code>Content-Type: application/json</code>。每次生成一个视频。<code>seedance-2-5</code> 可选用参考图。</p>
+        <p>向 <code>POST /v1/videos</code> 发送 JSON，并设置 <code>Content-Type: application/json</code>。每次生成一个视频。模型表中的五个 Seedance 型号均可选用参考图。</p>
         <div class="table-scroll" tabindex="0" aria-label="提交任务的请求参数">
           <table>
             <thead><tr><th scope="col">字段</th><th scope="col">类型</th><th scope="col">必填</th><th scope="col">规则</th></tr></thead>
@@ -187,6 +187,7 @@ export MODELSPAN_API_KEY="sk-替换为你的完整密钥"</code></pre>
               <tr><td><code>duration</code></td><td>integer</td><td>否</td><td><code>seconds</code> 的兼容字段。若两者都传，值须相等。</td></tr>
               <tr><td><code>resolution</code></td><td>string</td><td>否</td><td>默认 <code>480p</code>，可选值见模型表。</td></tr>
               <tr><td><code>n</code></td><td>integer</td><td>否</td><td>每次生成 1 个视频，传值时使用 <code>1</code>。</td></tr>
+              <tr><td><code>image_urls</code></td><td>array of strings</td><td>否</td><td>公开 HTTPS 图片地址或素材库的 <code>asset://</code> 地址。数量上限见<a href="#assets">参考图和素材库</a>。</td></tr>
             </tbody>
           </table>
         </div>
@@ -219,7 +220,7 @@ export MODELSPAN_API_KEY="sk-替换为你的完整密钥"</code></pre>
 
       <section id="assets" aria-labelledby="assets-title">
         <h2 id="assets-title">参考图和素材库</h2>
-        <p><code>seedance-2-5</code> 支持在 <code>POST /v1/videos</code> 的 <code>image_urls</code> 中传入 1–9 张参考图。临时用图可直接传公开 HTTPS 链接。重复使用同一张图时，先注册到素材库，再传素材的 <code>asset://</code> 地址。两种地址可以混用。</p>
+        <p>在 <code>POST /v1/videos</code> 的 <code>image_urls</code> 中传入参考图。<code>seedance-2-0</code>、<code>seedance-2-0-fast</code>、<code>seedance-2-0-mini</code> 最多 9 张，<code>seedance-2-5</code> 最多 30 张。<code>seedance-2-5-flash</code> 在 480p 和 720p 时最多 30 张，在 1080p 时最多 10 张。临时用图可直接传公开 HTTPS 链接。重复使用同一张图时，先注册到素材库，再传素材的 <code>asset://</code> 地址。两种地址可以混用。</p>
         <pre><code>{
   "model": "seedance-2-5",
   "prompt": "镜头跟随参考图里的角色沿湖边行走",
@@ -405,7 +406,7 @@ print("视频已保存为 modelspan-video.mp4")</code></pre>
         <h3>接入时容易遇到的情况</h3>
         <dl>
           <dt>查询 HTTP 200，视频却还没生成</dt><dd>HTTP 200 表示查到任务。到 <code>completed</code> 后再下载，遇到 <code>failed</code> 则停止轮询。</dd>
-          <dt>参考图无法使用</dt><dd>确认模型是 <code>seedance-2-5</code>。如果使用 <code>asset://</code>，先通过素材查询接口确认状态为 <code>active</code>。</dd>
+          <dt>参考图无法使用</dt><dd>确认参考图数量符合所选模型和分辨率的限制。如果使用 <code>asset://</code>，先通过素材查询接口确认状态为 <code>active</code>。</dd>
           <dt>任务长时间停在同一状态</dt><dd>记录模型、任务 ID、提交时间和最近一次响应，联系管理员排查。请求日志中请遮盖密钥和带签名的媒体链接。</dd>
         </dl>
       </section>

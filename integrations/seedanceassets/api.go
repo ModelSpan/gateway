@@ -124,32 +124,35 @@ func readCreate(c *gin.Context, dst any) error {
 	return nil
 }
 
-func allowedChannelGroup(c *gin.Context, channelID int) (string, bool) {
-	if common.GetContextKeyBool(c, constant.ContextKeyTokenModelLimitEnabled) {
-		models, _ := common.GetContextKey(c, constant.ContextKeyTokenModelLimit)
-		allowed, _ := models.(map[string]bool)
-		if !middleware.TokenModelLimitAllows(allowed, seedanceModel) {
-			return "", false
-		}
-	}
+// An empty requested model is for library writes, which require access to at
+// least one reference-capable model. Generation always supplies its model.
+func allowedChannelGroup(c *gin.Context, channelID int, requestedModel string) (string, bool) {
 	if pin, exists, _ := service.GetChannelConstraints(c).ResolvedPin(); exists && pin.ChannelId != channelID {
 		return "", false
 	}
+	limited := common.GetContextKeyBool(c, constant.ContextKeyTokenModelLimitEnabled)
+	value, _ := common.GetContextKey(c, constant.ContextKeyTokenModelLimit)
+	allowed, _ := value.(map[string]bool)
 	group := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
+	groups := []string{group}
 	if group == "auto" {
-		userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
-		for _, candidate := range service.GetRequestAutoGroups(c, userGroup) {
-			if model.IsChannelEnabledForGroupModel(candidate, seedanceModel, channelID) {
+		groups = service.GetRequestAutoGroups(c, common.GetContextKeyString(c, constant.ContextKeyUserGroup))
+	}
+	for _, candidate := range groups {
+		for modelName := range rutyReferenceImageLimits {
+			if requestedModel != "" && requestedModel != modelName {
+				continue
+			}
+			if (!limited || middleware.TokenModelLimitAllows(allowed, modelName)) && model.IsChannelEnabledForGroupModel(candidate, modelName, channelID) {
 				return candidate, true
 			}
 		}
-		return "", false
 	}
-	return group, model.IsChannelEnabledForGroupModel(group, seedanceModel, channelID)
+	return "", false
 }
 
 func deniedChannel() *assetError {
-	return problem(http.StatusForbidden, "asset_channel_forbidden", "This token cannot use Seedance 2.5 on the asset channel")
+	return problem(http.StatusForbidden, "asset_channel_forbidden", "This token cannot use the requested Seedance model or asset channel")
 }
 
 type groupInput struct {
@@ -177,7 +180,7 @@ func (l library) createGroup(c *gin.Context) {
 		respondError(c, problem(http.StatusBadRequest, "invalid_asset_request", "Name must contain 1 to 64 characters and description at most 512"))
 		return
 	}
-	if _, ok := allowedChannelGroup(c, l.channelID); !ok {
+	if _, ok := allowedChannelGroup(c, l.channelID, ""); !ok {
 		respondError(c, deniedChannel())
 		return
 	}
@@ -210,7 +213,7 @@ func (l library) createImage(c *gin.Context) {
 		return
 	}
 	input.MediaType = "Image"
-	if _, ok := allowedChannelGroup(c, group.ChannelID); !ok {
+	if _, ok := allowedChannelGroup(c, group.ChannelID, ""); !ok {
 		respondError(c, deniedChannel())
 		return
 	}

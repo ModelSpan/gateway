@@ -34,7 +34,7 @@ export const meta = {
   apiVersion: 1,
   key: "ruty-video",
   name: "Ruty Video",
-  version: "1.2.0",
+  version: "1.3.0",
   description: {
     en: "Seedance text and reference-image video via Ruty",
     zh: "通过 Ruty 使用 Seedance 文生视频和参考图生成",
@@ -84,10 +84,12 @@ function normalizeRequest(request, spec, checkedImages) {
   }
   const images = request.image_urls;
   if (images !== undefined) {
-    if (spec.upstream !== "seedance-2-5" || !checkedImages || !Array.isArray(images) ||
-        images.length < 1 || images.length > 9 || images.some((image) =>
+    const limit = spec.upstream === base2Model ? 9 :
+      spec.upstream === "seedance-2-5-flash" && resolution === "1080p" ? 10 : 30;
+    if (!checkedImages || !Array.isArray(images) ||
+        images.length < 1 || images.length > limit || images.some((image) =>
           typeof image !== "string" || !/^(https:\/\/|asset:\/\/)[^\s]+$/.test(image))) {
-      throw new Error("Use verified reference images with seedance-2-5");
+      throw new Error("Use verified reference images within the selected model and resolution limit");
     }
   }
   return { prompt: request.prompt, seconds, resolution, ...(images === undefined ? {} : { image_urls: images }) };

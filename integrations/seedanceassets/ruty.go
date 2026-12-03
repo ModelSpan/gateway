@@ -18,11 +18,16 @@ import (
 )
 
 const (
-	rutyPlugin    = "ruty-video"
-	assetPrefix   = "/v1/seedance/assets"
-	assetScheme   = "asset://"
-	seedanceModel = "seedance-2-5"
+	rutyPlugin  = "ruty-video"
+	assetPrefix = "/v1/seedance/assets"
+	assetScheme = "asset://"
 )
+
+// Ruty's reference-mode image limits. Flash has an additional 1080p cap.
+var rutyReferenceImageLimits = map[string]int{
+	"seedance-2-0": 9, "seedance-2-0-fast": 9, "seedance-2-0-mini": 9,
+	"seedance-2-5": 30, "seedance-2-5-flash": 30,
+}
 
 var rutyHTTP = &http.Client{
 	Timeout:       18 * time.Second,

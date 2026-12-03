@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -42,8 +43,11 @@ func TestReferenceImageLibrary(t *testing.T) {
 	model.DB, common.MemoryCacheEnabled = db, true
 	t.Cleanup(func() { model.DB, common.MemoryCacheEnabled = previousDB, previousCache; _ = sqlDB.Close() })
 	require.NoError(t, db.AutoMigrate(&resource{}, &model.Ability{}, &model.Channel{}))
-	require.NoError(t, db.Create(&model.Channel{Id: 14, Status: common.ChannelStatusEnabled, Group: "default", Models: seedanceModel}).Error)
-	require.NoError(t, db.Create(&model.Ability{Group: "default", Model: seedanceModel, ChannelId: 14, Enabled: true}).Error)
+	channelModels := []string{"seedance-2-0", "seedance-2-0-fast", "seedance-2-0-mini", "seedance-2-5", "seedance-2-5-flash"}
+	require.NoError(t, db.Create(&model.Channel{Id: 14, Status: common.ChannelStatusEnabled, Group: "default", Models: strings.Join(channelModels, ",")}).Error)
+	for _, name := range channelModels {
+		require.NoError(t, db.Create(&model.Ability{Group: "default", Model: name, ChannelId: 14, Enabled: true}).Error)
+	}
 	model.InitChannelCache()
 
 	groupCreates := 0
@@ -84,9 +88,14 @@ func TestReferenceImageLibrary(t *testing.T) {
 
 	engine := gin.New()
 	owner := 1
+	var tokenLimits map[string]bool
 	engine.Use(func(c *gin.Context) {
 		c.Set("id", owner)
 		common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
+		if tokenLimits != nil {
+			common.SetContextKey(c, constant.ContextKeyTokenModelLimitEnabled, true)
+			common.SetContextKey(c, constant.ContextKeyTokenModelLimit, tokenLimits)
+		}
 		defer common.CleanupBodyStorage(c)
 		c.Next()
 	})
@@ -100,20 +109,21 @@ func TestReferenceImageLibrary(t *testing.T) {
 			assert.True(t, service.GetChannelConstraints(c).SuppressesRetry())
 		}
 		headers := pluginkit.ClientRequestHeaders(c.Request.Header)
+		modelName := body["model"].(string)
 		if _, references := body["image_urls"]; references {
 			assert.NotEmpty(t, headers[checkedImagesHeader])
 		}
 		decoded, err := plugin.CallProtocolDecode(ctx, 0, "openai_video", pluginkit.ProtocolRequestContext{
 			RouteRequestContext: pluginkit.RouteRequestContext{Body: map[string]any{"kind": "json", "value": body}, Headers: headers},
-			Protocol:            "openai_video", Operation: "create", Model: seedanceModel,
+			Protocol:            "openai_video", Operation: "create", Model: modelName,
 		})
 		require.NoError(t, err)
-		driver := map[string]any{"model": seedanceModel, "baseUrl": upstreamURL, "apiKey": key, "publicTaskId": "task_test", "requestBody": decoded.Result["requestBody"], "requestHeaders": headers}
+		driver := map[string]any{"model": modelName, "baseUrl": upstreamURL, "apiKey": key, "publicTaskId": "task_test", "requestBody": decoded.Result["requestBody"], "requestHeaders": headers}
 		var descriptor struct{ Body map[string]any }
 		require.NoError(t, plugin.Engine.CallJSONInto(ctx, &descriptor, "buildSubmitRequest", driver))
 		var usage map[string]any
 		require.NoError(t, plugin.Engine.CallJSONInto(ctx, &usage, "extractUsage", driver))
-		assert.Equal(t, map[string]any{"seconds": float64(5), "resolution": "720p"}, usage)
+		assert.Equal(t, map[string]any{"seconds": float64(5), "resolution": body["resolution"]}, usage)
 		if pinned {
 			driver["apiKey"] = "other-account"
 			require.ErrorContains(t, plugin.Engine.CallJSONInto(ctx, &descriptor, "buildSubmitRequest", driver), "not verified")
@@ -139,7 +149,9 @@ func TestReferenceImageLibrary(t *testing.T) {
 		return response.Data
 	}
 
+	tokenLimits = map[string]bool{"seedance-2-0-fast": true}
 	group := result(request(http.MethodPost, groupPath, `{"name":"Scene"}`, "group-key"), http.StatusCreated)
+	tokenLimits = nil
 	assert.NotEqual(t, groupUpstream, group.ID)
 	replay := result(request(http.MethodPost, groupPath, `{"name":"Scene"}`, "group-key"), http.StatusCreated)
 	assert.Equal(t, group.ID, replay.ID)
@@ -178,6 +190,46 @@ func TestReferenceImageLibrary(t *testing.T) {
 	assert.Contains(t, response.Body.String(), `"mode":"reference"`)
 	assert.Contains(t, response.Body.String(), `"asset://`+imageUpstream+`"`)
 	assert.Contains(t, response.Body.String(), `"`+imageURL+`"`)
+	for _, test := range []struct {
+		model, resolution, upstream, quality string
+		maxImages                            int
+	}{
+		{"seedance-2-0", "4k", "seedance-2-0-official", "标准", 9},
+		{"seedance-2-0-fast", "720p", "seedance-2-0-official", "fast", 9},
+		{"seedance-2-0-mini", "720p", "seedance-2-0-official", "mini", 9},
+		{"seedance-2-5", "4k", "seedance-2-5", "", 30},
+		{"seedance-2-5-flash", "720p", "seedance-2-5-flash", "", 30},
+		{"seedance-2-5-flash", "1080p", "seedance-2-5-flash", "", 10},
+	} {
+		t.Run(test.model+"/"+test.resolution, func(t *testing.T) {
+			images := slices.Repeat([]string{imageURL}, test.maxImages)
+			images[0] = localURI
+			payload := map[string]any{"model": test.model, "prompt": "Use these images", "seconds": 5, "resolution": test.resolution, "image_urls": images}
+			body, err := json.Marshal(payload)
+			require.NoError(t, err)
+			resp := request(http.MethodPost, videoPath, string(body), "")
+			require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
+			var result struct {
+				Model   string   `json:"model_id"`
+				Quality string   `json:"quality"`
+				URLs    []string `json:"image_urls"`
+			}
+			require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &result))
+			assert.Equal(t, test.upstream, result.Model)
+			assert.Equal(t, test.quality, result.Quality)
+			assert.Len(t, result.URLs, test.maxImages)
+			assert.Equal(t, assetScheme+imageUpstream, result.URLs[0])
+			payload["image_urls"] = append(images, imageURL)
+			body, err = json.Marshal(payload)
+			require.NoError(t, err)
+			assert.Equal(t, http.StatusBadRequest, request(http.MethodPost, videoPath, string(body), "").Code)
+		})
+	}
+	tokenLimits = map[string]bool{"seedance-2-0-fast": true}
+	assert.Equal(t, http.StatusForbidden, request(http.MethodPost, videoPath, reference, "").Code)
+	allowed := strings.Replace(reference, "seedance-2-5", "seedance-2-0-fast", 1)
+	assert.Equal(t, http.StatusOK, request(http.MethodPost, videoPath, allowed, "").Code)
+	tokenLimits = nil
 	response = request(http.MethodPost, videoPath, video+"}", "")
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	assert.NotContains(t, response.Body.String(), "image_urls")

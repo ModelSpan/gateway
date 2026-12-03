@@ -2,6 +2,7 @@ package seedanceassets
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -13,10 +14,8 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-const maxReferenceImages = 9
-
 // PrepareVideoReferences runs before channel selection and only consumes the
-// reference field on the supported model. Other video requests keep their body.
+// reference field on supported Ruty models. Other video requests keep their body.
 func PrepareVideoReferences() gin.HandlerFunc {
 	return func(c *gin.Context) { configuredLibrary().prepareVideo(c) }
 }
@@ -46,13 +45,15 @@ func (l library) prepareVideo(c *gin.Context) {
 	refs := body["image_urls"]
 	var modelName string
 	_ = json.Unmarshal(body["model"], &modelName)
-	if !strings.EqualFold(modelName, seedanceModel) {
+	modelName = strings.ToLower(modelName)
+	limit := rutyReferenceImageLimits[modelName]
+	if limit == 0 {
 		// A local asset URI must never be sent to a different video model.
 		var images []string
 		if json.Unmarshal(refs, &images) == nil {
 			for _, value := range images {
 				if strings.HasPrefix(value, assetScheme) {
-					respondError(c, problem(http.StatusBadRequest, "asset_model_unsupported", "Asset references currently require seedance-2-5"))
+					respondError(c, problem(http.StatusBadRequest, "asset_model_unsupported", "Asset references require a supported Seedance model"))
 					return
 				}
 			}
@@ -60,9 +61,14 @@ func (l library) prepareVideo(c *gin.Context) {
 		c.Next()
 		return
 	}
+	var resolution string
+	_ = json.Unmarshal(body["resolution"], &resolution)
+	if modelName == "seedance-2-5-flash" && strings.EqualFold(resolution, "1080p") {
+		limit = 10
+	}
 	var images []string
-	if json.Unmarshal(refs, &images) != nil || len(images) == 0 || len(images) > maxReferenceImages {
-		respondError(c, problem(http.StatusBadRequest, "invalid_image_references", "image_urls must contain 1 to 9 HTTPS URLs or ModelSpan asset URIs"))
+	if json.Unmarshal(refs, &images) != nil || len(images) == 0 || len(images) > limit {
+		respondError(c, problem(http.StatusBadRequest, "invalid_image_references", fmt.Sprintf("image_urls must contain 1 to %d HTTPS URLs or ModelSpan asset URIs for this model and resolution", limit)))
 		return
 	}
 	db := l.db.WithContext(c.Request.Context())
@@ -96,7 +102,7 @@ func (l library) prepareVideo(c *gin.Context) {
 	if channelID == 0 {
 		channelID = l.channelID
 	}
-	group, allowed := allowedChannelGroup(c, channelID)
+	group, allowed := allowedChannelGroup(c, channelID, modelName)
 	if !allowed {
 		respondError(c, deniedChannel())
 		return
