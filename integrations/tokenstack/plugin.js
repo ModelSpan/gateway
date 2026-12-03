@@ -1,18 +1,27 @@
 const taskPath = "/api/v1/private/sd2/generations/tasks";
 const checkedImages = "X-Modelspan-Metered-Images";
-const resolutions = ["480p", "720p", "1080p"];
+const pixels20 = { "480p": 428544, "720p": 921600, "1080p": 2073600 };
+const pixels25 = { ...pixels20, "480p": 409920, "4k": 3840 * 2160 };
 const models = {
-  "seedance-2-0": { upstream: "doubao-seedance-2-0-260128", maxSeconds: 15, defaultSeconds: 4, maxImages: 9, pixels480p: 428544 },
-  "seedance-2-5": { upstream: "doubao-seedance-2-5-260628", maxSeconds: 30, defaultSeconds: 5, maxImages: 30, pixels480p: 409920 },
+  "seedance-2-0": { upstream: "doubao-seedance-2-0-260128", maxSeconds: 15, defaultSeconds: 4, maxImages: 9, pixels: pixels20 },
+  "seedance-2-5": { upstream: "doubao-seedance-2-5-260628", maxSeconds: 30, defaultSeconds: 5, maxImages: 30, pixels: pixels25 },
 };
 const statuses = { queued: "QUEUED", running: "IN_PROGRESS", succeeded: "SUCCESS", failed: "FAILURE", cancelled: "FAILURE", expired: "FAILURE" };
 const requestFields = ["model", "prompt", "seconds", "duration", "resolution", "image_urls", "n"];
+const example720p = { label: "720p · 5s", facts: { tokens: 108900, resolution: "720p" } };
+
+function usageSchema(pixels) {
+  return {
+    tokens: { type: "number", unit: "token", description: { en: "Video generation token price", zh: "视频生成 token 单价" } },
+    resolution: { enum: Object.keys(pixels), description: { en: "Output resolution", zh: "输出分辨率" } },
+  };
+}
 
 export const meta = {
   apiVersion: 1,
   key: "seedance-metered",
   name: "Seedance Video",
-  version: "1.0.0",
+  version: "1.1.0",
   description: {
     en: "Seedance text and reference-image video with token billing",
     zh: "支持文生视频、参考图和按 token 计费的 Seedance 视频生成",
@@ -22,13 +31,13 @@ export const meta = {
   models: Object.keys(models),
   fetchMode: "per_task",
   protocols: ["openai_video"],
-  usageSchema: {
-    tokens: { type: "number", unit: "token", description: { en: "Video generation token price", zh: "视频生成 token 单价" } },
-    resolution: { enum: resolutions, description: { en: "Output resolution", zh: "输出分辨率" } },
-  },
-  usageExamples: [
-    { label: "720p · 5s", facts: { tokens: 108900, resolution: "720p" } },
-  ],
+  usageSchema: usageSchema(pixels20),
+  usageExamples: [example720p],
+  usageProfiles: [{
+    models: ["seedance-2-5"],
+    schema: usageSchema(pixels25),
+    examples: [example720p, { label: "4K · 4s", facts: { tokens: 785700, resolution: "4k" } }],
+  }],
 };
 
 function modelSpec(model) {
@@ -55,8 +64,9 @@ function normalizeRequest(request, spec) {
     throw new Error("Video duration must be a consistent integer from 4 to " + spec.maxSeconds + " seconds");
   }
   const resolution = String(request.resolution ?? "480p").toLowerCase();
-  if (!resolutions.includes(resolution)) {
-    throw new Error("Use 480p, 720p or 1080p for this model");
+  if (!Object.prototype.hasOwnProperty.call(spec.pixels, resolution)) {
+    const allowed = Object.keys(spec.pixels);
+    throw new Error("Use " + allowed.slice(0, -1).join(", ") + " or " + allowed[allowed.length - 1] + " for this model");
   }
   const images = request.image_urls;
   if (images !== undefined && (!Array.isArray(images) || images.length === 0 || images.length > spec.maxImages ||
@@ -99,8 +109,7 @@ export function extractUsage(ctx) {
   }
   const spec = modelSpec(ctx.upstreamModel || ctx.model);
   const { duration, resolution } = normalizeRequest(ctx.requestBody, spec);
-  const pixels = { "480p": spec.pixels480p, "720p": 921600, "1080p": 2073600 };
-  return { tokens: Math.ceil(pixels[resolution] * (24 * duration + 1) / 1024), resolution };
+  return { tokens: Math.ceil(spec.pixels[resolution] * (24 * duration + 1) / 1024), resolution };
 }
 
 export function parseSubmitResponse(ctx, response) {
