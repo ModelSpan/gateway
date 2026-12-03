@@ -1,0 +1,141 @@
+<style>
+  .ms-home {
+    --ink: #142b24;
+    --muted: #4c6158;
+    --paper: #f4f7f0;
+    --line: #dbe4d8;
+    --forest: #113a31;
+    --lime: #d3f59b;
+    margin: 0;
+    padding-top: 88px;
+    background: var(--paper);
+    color: var(--ink);
+    font: 16px/1.65 system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  .ms-home a { text-decoration: none; }
+  .ms-home a:focus-visible { outline: 2px solid #34794d; outline-offset: 4px; }
+  .ms-wrap { width: min(1140px, calc(100% - 64px)); margin-inline: auto; }
+  .ms-hero {
+    display: grid;
+    grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+    align-items: center;
+    gap: clamp(28px, 5vw, 68px);
+    padding-block: clamp(36px, 6vw, 88px) clamp(46px, 7vw, 102px);
+  }
+  .ms-intro p, .ms-models p, .ms-tile p, .ms-foot p { margin: 0; }
+  .ms-intro .ms-kicker { color: #286145; font-size: .78rem; font-weight: 750; letter-spacing: .14em; text-transform: uppercase; }
+  .ms-home h1, .ms-home h2, .ms-home h3 { margin: 0; color: inherit; font-weight: 750; }
+  .ms-home h1 { margin-block: 14px 20px; font-size: clamp(2.65rem, 5.1vw, 4.75rem); line-height: 1.08; letter-spacing: -.055em; }
+  .ms-home h1 span { color: #225944; }
+  .ms-intro .ms-lead { max-width: 34em; color: var(--muted); font-size: clamp(1rem, 1.7vw, 1.15rem); }
+  .ms-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 30px; }
+  .ms-actions a { display: inline-flex; min-height: 46px; align-items: center; gap: 12px; padding: 8px 19px; border: 1px solid #b7cbbd; border-radius: 9px; color: var(--forest); font-size: .93rem; font-weight: 700; }
+  .ms-actions a:hover { background: #e6eee3; }
+  .ms-actions .ms-primary { border-color: var(--forest); background: var(--forest); color: #fff; }
+  .ms-actions .ms-primary:hover { background: #205647; }
+  .ms-code {
+    min-width: 0;
+    overflow: hidden;
+    border: 1px solid #2e5247;
+    border-radius: 18px;
+    background: #142e27;
+    color: #edf5ee;
+    box-shadow: 0 19px 38px #243c271a;
+  }
+  .ms-code-head { display: flex; flex-wrap: wrap; align-items: center; gap: 11px; padding: 14px 18px; border-bottom: 1px solid #3b584e; }
+  .ms-code-head b { padding: 2px 8px; border-radius: 4px; background: #295240; color: var(--lime); font: 750 .72rem/1.5 ui-monospace, monospace; }
+  .ms-home code, .ms-home pre { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+  .ms-code-head code { font-size: .82rem; }
+  .ms-code pre { overflow: auto; margin: 0; padding: 19px 18px; font-size: clamp(.72rem, 1.18vw, .84rem); line-height: 1.85; tab-size: 2; }
+  .ms-code pre span { color: var(--lime); }
+  .ms-code-foot { margin: 0; padding: 12px 18px; border-top: 1px solid #3b584e; color: #bed5c8; font-size: .8rem; }
+  .ms-detail { border-block: 1px solid var(--line); background: #eaf0e6; }
+  .ms-detail-inner { display: grid; grid-template-columns: minmax(0, .88fr) minmax(0, 2.12fr); gap: 30px; align-items: center; padding-block: 30px; }
+  .ms-home h2 { font-size: clamp(1.4rem, 2.2vw, 1.9rem); line-height: 1.25; letter-spacing: -.025em; }
+  .ms-models p { margin-top: 4px; color: var(--muted); font-size: .9rem; }
+  .ms-models a, .ms-tile a { color: #245e43; font-weight: 700; }
+  .ms-models a:hover, .ms-tile a:hover, .ms-foot a:hover { text-decoration: underline; text-underline-offset: .2em; }
+  .ms-model-list { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin: 0; padding: 0; list-style: none; }
+  .ms-model-list li { padding: 5px 11px; border: 1px solid #cad9cb; border-radius: 7px; background: var(--paper); color: #2d4e41; font-size: .81rem; }
+  .ms-start { padding-block: clamp(40px, 6vw, 74px); }
+  .ms-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 21px; }
+  .ms-tile { padding: 18px; border: 1px solid var(--line); border-radius: 12px; background: #fafbf8; }
+  .ms-tile h3 { margin-bottom: 5px; font-size: 1.03rem; }
+  .ms-tile p { color: var(--muted); font-size: .88rem; }
+  .ms-foot { border-top: 1px solid var(--line); background: #edf2e9; }
+  .ms-foot .ms-wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 20px; padding-block: 18px; color: var(--muted); font-size: .78rem; }
+  .ms-foot strong { color: var(--ink); }
+  .ms-foot a { color: inherit; }
+  .dark .ms-home { --ink: #ecf3e9; --muted: #b7c8ba; --paper: #11221d; --line: #314c40; --forest: #d3f59b; }
+  .dark .ms-home a:focus-visible { outline-color: #d3f59b; }
+  .dark .ms-home .ms-kicker, .dark .ms-home h1 span, .dark .ms-models a, .dark .ms-tile a { color: #d3f59b; }
+  .dark .ms-actions a { border-color: #547461; }
+  .dark .ms-actions a:hover { background: #243e31; }
+  .dark .ms-actions .ms-primary { border-color: var(--forest); color: #142b24; }
+  .dark .ms-actions .ms-primary:hover { background: #bbdf83; }
+  .dark .ms-detail, .dark .ms-foot, .dark .ms-tile { background: #192d25; }
+  .dark .ms-model-list li { border-color: #385747; color: #c8d8c9; }
+  @media (max-width: 760px) {
+    .ms-home { padding-top: 66px; }
+    .ms-wrap { width: calc(100% - 36px); }
+    .ms-hero, .ms-detail-inner { grid-template-columns: minmax(0, 1fr); }
+    .ms-detail-inner { gap: 13px; }
+    .ms-model-list { justify-content: flex-start; }
+  }
+  @media (max-width: 560px) {
+    .ms-tiles { grid-template-columns: minmax(0, 1fr); }
+    .ms-home h1 { font-size: clamp(2.25rem, 11vw, 3.3rem); }
+  }
+</style>
+<main class="ms-home" lang="zh-CN">
+  <section class="ms-wrap ms-hero" aria-labelledby="ms-title">
+    <div class="ms-intro">
+      <p class="ms-kicker">ModelSpan Video API</p>
+      <h1 id="ms-title">用 API 生成<br><span>Seedance 视频</span></h1>
+      <p class="ms-lead">用一把 API 密钥接入多个 Seedance 模型。提交文本提示词，查询生成进度，完成后下载 MP4。</p>
+      <div class="ms-actions">
+        <a class="ms-primary" href="/docs/">查看接入文档 <span aria-hidden="true">↗</span></a>
+        <a href="/dashboard">进入控制台</a>
+      </div>
+    </div>
+    <div class="ms-code" role="group" aria-label="创建视频任务的请求示例">
+      <div class="ms-code-head"><b>POST</b><code>/v1/videos</code></div>
+      <pre><code>{
+  <span>"model"</span>: "seedance-2-0-fast",
+  <span>"prompt"</span>: "镜头沿着起雾的湖面缓慢推进",
+  <span>"seconds"</span>: 5,
+  <span>"resolution"</span>: "720p"
+}</code></pre>
+      <p class="ms-code-foot">返回任务 ID 后，可按 ID 查询生成状态。</p>
+    </div>
+  </section>
+  <section class="ms-detail" aria-labelledby="ms-model-title">
+    <div class="ms-wrap ms-detail-inner">
+      <div class="ms-models">
+        <h2 id="ms-model-title">Seedance 模型</h2>
+        <p><a href="/docs/#models">查看时长和分辨率支持</a></p>
+      </div>
+      <ul class="ms-model-list" role="list">
+        <li><code>seedance-2-0</code></li>
+        <li><code>seedance-2-0-fast</code></li>
+        <li><code>seedance-2-0-mini</code></li>
+        <li><code>seedance-2-5</code></li>
+        <li><code>seedance-2-5-flash</code></li>
+      </ul>
+    </div>
+  </section>
+  <section class="ms-wrap ms-start" aria-labelledby="ms-start-title">
+    <h2 id="ms-start-title">从密钥到视频</h2>
+    <div class="ms-tiles">
+      <article class="ms-tile"><h3>创建密钥</h3><p>登录控制台创建 API 密钥，在请求头中使用 Bearer 鉴权。</p></article>
+      <article class="ms-tile"><h3>提交任务</h3><p>选择模型，设置提示词和视频参数，保存返回的任务 ID。</p></article>
+      <article class="ms-tile"><h3>查询并下载</h3><p>轮询任务状态，生成完成后通过下载接口获取 MP4。</p></article>
+    </div>
+  </section>
+  <footer class="ms-foot">
+    <div class="ms-wrap">
+      <strong>ModelSpan</strong>
+      <p>Frontend design and development by New API contributors. <a href="https://github.com/QuantumNous/new-api">New API 项目源码</a></p>
+    </div>
+  </footer>
+</main>
