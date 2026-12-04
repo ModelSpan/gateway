@@ -297,10 +297,10 @@ curl --fail-with-body -sS "$MODELSPAN_ORIGIN/v1/videos/$VIDEO_ID" \
   "progress": 100,
   "created_at": 1796214600,
   "completed_at": 1796214680,
-  "video_url": "/v1/videos/YOUR_VIDEO_ID/content"
+  "video_url": "https://ark-acg-cn-beijing.tos-cn-beijing.volces.com/OBJECT_KEY?SIGNED_QUERY"
 }</code></pre>
         </figure>
-        <p>任务完成后，<code>video_url</code> 返回 ModelSpan 下载路径。将它与接入域名拼接，使用提交任务的 API Key 下载成片。</p>
+        <p>任务完成后，<code>video_url</code> 返回火山方舟的签名下载链接。请用回包里的完整 URL 直接下载并及时保存，链接有效期由签名决定。也可以通过下方的 ModelSpan 下载接口获取成片。</p>
       </section>
 
       <section id="download" aria-labelledby="download-title">

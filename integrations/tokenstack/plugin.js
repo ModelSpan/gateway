@@ -21,7 +21,7 @@ export const meta = {
   apiVersion: 1,
   key: "seedance-metered",
   name: "Seedance Video",
-  version: "1.1.0",
+  version: "1.1.1",
   description: {
     en: "Seedance text and reference-image video with token billing",
     zh: "支持文生视频、参考图和按 token 计费的 Seedance 视频生成",
@@ -170,9 +170,10 @@ export const protocols = {
       return { kind: "submit", model: ctx.model, action: request.images ? "reference" : "text_to_video", requestBody: body };
     },
     render(ctx, task) {
-      return task.status === "SUCCESS" && resultVideoURL(task.data)
-        ? { video_url: "/v1/videos/" + encodeURIComponent(task.task_id) + "/content" }
-        : {};
+      if (task.status !== "SUCCESS") return {};
+      const url = resultVideoURL(task.data);
+      const officialBucket = /^https:\/\/(?:ark-acg-cn-beijing|ark-content-generation(?:-v2)?-cn-beijing)\.tos-cn-beijing\.volces\.com\//i;
+      return url && officialBucket.test(url) ? { video_url: url } : {};
     },
   },
 };
