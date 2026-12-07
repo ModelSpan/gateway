@@ -7,9 +7,11 @@
 | [火山方舟原生协议](#火山方舟原生协议) | `POST /api/v3/contents/generations/tasks` | `cgt-…` | `succeeded` | `content.video_url` |
 | [New API 默认视频接口](#new-api-默认视频接口) | `POST /v1/videos` | `task_…` | `completed` | `video_url` |
 
+常用示例　[方舟 4K](#用方舟生成-4k-视频) · [New API 4K](#用-new-api-生成-4k-视频) · [指定首尾帧](#用两张图指定首尾帧) · [失败单查扣费](#失败任务如何核对扣费)
+
 ## 鉴权与模型
 
-在[控制台的 API Key 页面](https://tk12.karsop.cn/keys)创建密钥。所有示例使用 Bearer 鉴权，创建请求使用 JSON。先在终端设置下列变量。命令行示例需要 curl 和 jq。
+在[控制台的 API Key 页面](https://tk12.karsop.cn/keys)创建密钥。所有示例使用 Bearer 鉴权，创建请求使用 JSON。命令行示例使用 Bash、curl 和 jq。先在终端设置下列变量。
 
 ```bash
 export MODELSPAN_ORIGIN="https://tk12.karsop.cn"
@@ -98,17 +100,60 @@ HTTP 200 时返回方舟任务号。后续查询和对账均使用这个 `id`。
 | `service_tier` | string | `default` 或 `flex`。 |
 | `safety_identifier`、`tools` | string、array | 安全标识限 1–64 个可打印 ASCII 字符。工具支持 `[{"type":"web_search"}]`。 |
 
-**参考图与首尾帧**　`reference_image` 用作画面参考。要指定起始画面，将图片元素的 `role` 设为 `first_frame`。要同时指定结束画面，再传一张 `last_frame`。首尾帧模式允许一张首帧或一对首尾帧。2.5 在此模式下使用 `ratio: "adaptive"`，也可省略 `ratio`。
-
 **参考音频**　使用 `{"type":"audio_url","audio_url":{"url":"…"},"role":"reference_audio"}`。2.0 每单最多 9 张图和 3 段音频，使用音频时需同时提供参考图。2.5 最多 30 张图和 10 段音频，图像或音频参考可指定 `omni_reference_task_type: "reference"`。
 
 **2.5 样片**　创建时传 `draft: true`，样片分辨率为 `480p`。样片成功后，使用相同模型再次创建任务，`content` 只传 `[{"type":"draft_task","draft_task":{"id":"cgt-<样片任务号>"}}]`。正式片继承样片生成参数，输出 `1080p`。
+
+### 用方舟生成 4K 视频
+
+用 Seedance 2.5 生成一段 4 秒的 4K 视频。下面的命令保存并打印本次任务的 `cgt-…` 编号。
+
+```bash
+ARK_ID=$(curl --fail-with-body -sS "$MODELSPAN_ORIGIN/api/v3/contents/generations/tasks" \
+  -H "Authorization: Bearer $MODELSPAN_API_KEY" -H 'Content-Type: application/json' \
+  -d '{
+    "model": "doubao-seedance-2-5-260628",
+    "content": [{"type": "text", "text": "日光掠过山脊，镜头缓慢前移。"}],
+    "resolution": "4k",
+    "duration": 4
+  }' | jq -er '.id // empty') && echo "$ARK_ID"
+```
+
+### 用两张图指定首尾帧
+
+准备两张可通过公网 HTTPS 访问的图片。第一张指定开场画面，第二张指定结束画面。复制命令后，按提示粘贴两个地址。
+
+```bash
+read -r -p '首帧图片 URL：' FIRST_FRAME_URL
+read -r -p '尾帧图片 URL：' LAST_FRAME_URL
+ARK_ID=$(curl --fail-with-body -sS "$MODELSPAN_ORIGIN/api/v3/contents/generations/tasks" \
+  -H "Authorization: Bearer $MODELSPAN_API_KEY" -H 'Content-Type: application/json' \
+  -d "$(jq -n --arg first "$FIRST_FRAME_URL" --arg last "$LAST_FRAME_URL" '{
+    model: "doubao-seedance-2-5-260628",
+    content: [
+      {type: "text", text: "从开场画面平滑过渡到结束画面，保持镜头稳定。"},
+      {type: "image_url", role: "first_frame", image_url: {url: $first}},
+      {type: "image_url", role: "last_frame", image_url: {url: $last}}
+    ],
+    resolution: "720p", duration: 4, ratio: "adaptive"
+  }')" | jq -er '.id // empty') && echo "$ARK_ID"
+```
+
+只指定开头时，保留 `first_frame`，删去 `last_frame`。2.5 的首尾帧任务使用 `adaptive` 比例，也可省略 `ratio`。同一任务中，首尾帧不能与其他参考图或参考音频混用。
 
 ### 查询任务与下载原片
 
 `GET /api/v3/contents/generations/tasks/{id}`
 
-以下代码接在创建示例之后。创建成功后轮询同一个任务号，出现 `succeeded` 时读取原片地址。
+运行上面任一条 curl 创建命令后，可在同一终端查询 `ARK_ID`。状态为 `succeeded` 时，读取 `content.video_url`。
+
+```bash
+curl --fail-with-body -sS "$MODELSPAN_ORIGIN/api/v3/contents/generations/tasks/$ARK_ID" \
+  -H "Authorization: Bearer $MODELSPAN_API_KEY" \
+  | jq '{id, status, resolution, duration, content, error}'
+```
+
+使用前文的 Python SDK 创建任务时，可用下列代码轮询 `job.id`。
 
 ```python
 import time
@@ -162,6 +207,8 @@ HTTP 错误正文包含 `error.code` 和 `error.message`。例如，查询 7 天
 
 创建任务时可附带 `Idempotency-Key` 请求头（1–128 个无空格的可打印 ASCII 字符）。遇到连接超时，使用原键和原请求体重试。相同键对应不同请求体时返回 HTTP 409。未使用幂等键且未收到任务号时，先查询任务列表，避免重复创建。
 
+已取得任务号但生成失败时，可[按任务号核对扣费和退款](#失败任务如何核对扣费)。
+
 ## New API 默认视频接口
 
 从 `POST /v1/videos` 创建任务，保存返回的 `task_…` 编号。查询成功后，成片地址在响应顶层的 `video_url`。以下命令在 Bash 中运行。
@@ -208,7 +255,7 @@ VIDEO_ID=$(jq -er '.id' video-created.json)
 | --- | --- | --- |
 | `model` | string，必填 | 当前密钥可用的模型 ID。 |
 | `prompt` | string，必填 | 非空提示词，最多 4000 个字符。 |
-| `image_urls` | string[] | 每项为公网 HTTPS 图片地址或已就绪的 ModelSpan 素材 URI。纯文本生成时省略。2.0 最多 9 张，2.5 最多 30 张。 |
+| `image_urls` | string[] | 每项为公网 HTTPS 图片地址或已就绪的 ModelSpan 素材 URI。纯文本生成时省略。2.0 最多 9 张，2.5 最多 30 张。各项均作参考图，图片顺序不指定首尾帧。指定开头和结尾请用[方舟首尾帧示例](#用两张图指定首尾帧)。 |
 | `seconds` | integer | 2.0 支持 4–15 秒，默认 4 秒。2.5 支持 4–30 秒，默认 5 秒。`duration` 与 `seconds` 同义，同时传入时取值须相等。 |
 | `resolution` | string | 默认 `480p`。可选 `480p`、`720p`、`1080p`。2.5 还支持 `4k`。 |
 | `ratio` | string | `adaptive`、`21:9`、`16:9`、`4:3`、`1:1`、`3:4`、`9:16`。 |
@@ -217,6 +264,21 @@ VIDEO_ID=$(jq -er '.id' video-created.json)
 | `callback_url` | string | 接收任务状态通知的公网 HTTPS 地址。回调使用本接口的 `task_…` 编号。 |
 | `draft` | boolean | 2.5 可传 `true` 创建 480p 样片。 |
 | `n` | integer | 单次请求生成一个视频。可省略，传入时取 `1`。 |
+
+### 用 New API 生成 4K 视频
+
+用 `seedance-2-5` 提交 4 秒的 4K 文生视频。`seconds` 和 `resolution` 放在 JSON 顶层。命令保存并打印 `task_…` 编号，可直接接着运行下方的查询脚本。
+
+```bash
+VIDEO_ID=$(curl --fail-with-body -sS "$MODELSPAN_ORIGIN/v1/videos" \
+  -H "Authorization: Bearer $MODELSPAN_API_KEY" -H 'Content-Type: application/json' \
+  -d '{
+    "model": "seedance-2-5",
+    "prompt": "日光掠过山脊，镜头缓慢前移。",
+    "resolution": "4k",
+    "seconds": 4
+  }' | jq -er '.id // empty') && echo "$VIDEO_ID"
+```
 
 ### 查询任务与下载成片
 
@@ -264,7 +326,7 @@ curl --fail -sS "$MODELSPAN_ORIGIN/v1/videos/$VIDEO_ID/content" \
 {"code":"task_not_exist","message":"task_not_exist","data":null}
 ```
 
-核对任务号是否来自本接口，以及密钥所属账户。创建请求返回 400 时查看 `error.message` 并核对请求字段。任务返回 `failed` 时停止轮询。提交连接超时且未收到任务号时，先核对使用日志，再决定是否重提。重复提交可能产生第二笔订单。
+核对任务号是否来自本接口，以及密钥所属账户。创建请求返回 400 时查看 `error.message` 并核对请求字段。任务返回 `failed` 时停止轮询，按[失败单对账说明](#失败任务如何核对扣费)确认实扣。提交连接超时且未收到任务号时，先核对使用日志，再决定是否重提。重复提交可能产生第二笔订单。
 
 ## ModelSpan 参考图素材库
 
@@ -373,13 +435,29 @@ HTTP 200 响应示例（金额为演示值）
 
 状态为 `settled` 时，按 `charged_usd` 对账。该字段已扣除退款。`precharged_usd` 是提交时预扣的金额，`refunded_usd` 是已退金额。`*_usd` 为十进制字符串，`*_quota` 为整数额度。金额为 `null` 表示暂无可核实的数值。
 
-| `billing_status` | 含义 |
+### 失败任务如何核对扣费
+
+如果创建时因参数或鉴权错误被拒，响应中没有任务号，先按错误信息修正请求。如果是连接超时且未收到任务号，受理结果仍不确定。先用原密钥按提交时间[查账单](#分页查询账单)，或到[使用日志](https://tk12.karsop.cn/usage-logs)核对。
+
+已经拿到任务号时，用提交任务的同一把 API Key 查询。下列命令显示这笔任务的结算状态、净扣费和退款。
+
+```bash
+read -r -p '任务号（cgt-… 或 task_…）：' TASK_ID
+curl --fail-with-body -sS "$MODELSPAN_ORIGIN/v1/billing/usage/$TASK_ID" \
+  -H "Authorization: Bearer $MODELSPAN_API_KEY" \
+  | jq -e 'if .error then error(.error.message) else .data |
+      {task_status, billing_status, charged_usd, charged_quota, refunded_usd, refunded_quota} end'
+```
+
+| `billing_status` | 如何对账 |
 | --- | --- |
-| `pending` | 等待结算。 |
-| `settled` | 已结算，可读取净扣费。 |
-| `refunded` | 已全额退款。 |
-| `refund_pending` | 任务失败，退款尚待确认。 |
-| `unknown` | 当前记录不足以确认结算或退款。 |
+| `refunded` | 已全额退款，净扣费 `charged_quota` 为 `0`。 |
+| `refund_pending` | 退款尚待确认，稍后用同一任务号再查。`null` 表示金额待确认。 |
+| `settled` | 已结算，读取 `charged_usd`。如果美元字段为 `null`，可用 `charged_quota` 核对平台额度。 |
+| `pending` | 等待结算，稍后再查。 |
+| `unknown` | 现有记录不足以确认扣费或退款，保留任务号供核对。 |
+
+查询返回 HTTP 404（`billing_not_found`）时，核对任务号和 API Key。换用同一账户下的另一把密钥也可能返回 404，仅凭这个响应无法判断是否扣过款。
 
 ### 分页查询账单
 

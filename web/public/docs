@@ -133,6 +133,7 @@
 </tr>
 </tbody></table>
 </div>
+<p>常用示例　<a href="#%E7%94%A8%E6%96%B9%E8%88%9F%E7%94%9F%E6%88%90-4k-%E8%A7%86%E9%A2%91">方舟 4K</a> · <a href="#%E7%94%A8-new-api-%E7%94%9F%E6%88%90-4k-%E8%A7%86%E9%A2%91">New API 4K</a> · <a href="#%E7%94%A8%E4%B8%A4%E5%BC%A0%E5%9B%BE%E6%8C%87%E5%AE%9A%E9%A6%96%E5%B0%BE%E5%B8%A7">指定首尾帧</a> · <a href="#%E5%A4%B1%E8%B4%A5%E4%BB%BB%E5%8A%A1%E5%A6%82%E4%BD%95%E6%A0%B8%E5%AF%B9%E6%89%A3%E8%B4%B9">失败单查扣费</a></p>
 <section>
 <span class="bookmark" id="auth" aria-hidden="true"></span>
 <span class="bookmark" id="auth-title" aria-hidden="true"></span>
@@ -143,7 +144,7 @@
 <span class="bookmark" id="models" aria-hidden="true"></span>
 <span class="bookmark" id="models-title" aria-hidden="true"></span>
 <h2 id="鉴权与模型">鉴权与模型</h2>
-<p>在<a href="https://tk12.karsop.cn/keys">控制台的 API Key 页面</a>创建密钥。所有示例使用 Bearer 鉴权，创建请求使用 JSON。先在终端设置下列变量。命令行示例需要 curl 和 jq。</p>
+<p>在<a href="https://tk12.karsop.cn/keys">控制台的 API Key 页面</a>创建密钥。所有示例使用 Bearer 鉴权，创建请求使用 JSON。命令行示例使用 Bash、curl 和 jq。先在终端设置下列变量。</p>
 <figure><pre><code class="language-bash">export MODELSPAN_ORIGIN=&quot;https://tk12.karsop.cn&quot;
 export MODELSPAN_API_KEY=&quot;替换为你的完整 API Key&quot;
 export REFERENCE_IMAGE_URL=&quot;https://cdn.translate.alibaba.com/r/wanx-demo-1.png&quot;
@@ -294,14 +295,46 @@ print(job.id)
 </tr>
 </tbody></table>
 </div>
-<p><strong>参考图与首尾帧</strong>　<code>reference_image</code> 用作画面参考。要指定起始画面，将图片元素的 <code>role</code> 设为 <code>first_frame</code>。要同时指定结束画面，再传一张 <code>last_frame</code>。首尾帧模式允许一张首帧或一对首尾帧。2.5 在此模式下使用 <code>ratio: &quot;adaptive&quot;</code>，也可省略 <code>ratio</code>。</p>
 <p><strong>参考音频</strong>　使用 <code>{&quot;type&quot;:&quot;audio_url&quot;,&quot;audio_url&quot;:{&quot;url&quot;:&quot;…&quot;},&quot;role&quot;:&quot;reference_audio&quot;}</code>。2.0 每单最多 9 张图和 3 段音频，使用音频时需同时提供参考图。2.5 最多 30 张图和 10 段音频，图像或音频参考可指定 <code>omni_reference_task_type: &quot;reference&quot;</code>。</p>
 <p><strong>2.5 样片</strong>　创建时传 <code>draft: true</code>，样片分辨率为 <code>480p</code>。样片成功后，使用相同模型再次创建任务，<code>content</code> 只传 <code>[{&quot;type&quot;:&quot;draft_task&quot;,&quot;draft_task&quot;:{&quot;id&quot;:&quot;cgt-&lt;样片任务号&gt;&quot;}}]</code>。正式片继承样片生成参数，输出 <code>1080p</code>。</p>
+<h3 id="用方舟生成-4k-视频">用方舟生成 4K 视频</h3>
+<p>用 Seedance 2.5 生成一段 4 秒的 4K 视频。下面的命令保存并打印本次任务的 <code>cgt-…</code> 编号。</p>
+<figure><pre><code class="language-bash">ARK_ID=$(curl --fail-with-body -sS &quot;$MODELSPAN_ORIGIN/api/v3/contents/generations/tasks&quot; \
+  -H &quot;Authorization: Bearer $MODELSPAN_API_KEY&quot; -H &#39;Content-Type: application/json&#39; \
+  -d &#39;{
+    &quot;model&quot;: &quot;doubao-seedance-2-5-260628&quot;,
+    &quot;content&quot;: [{&quot;type&quot;: &quot;text&quot;, &quot;text&quot;: &quot;日光掠过山脊，镜头缓慢前移。&quot;}],
+    &quot;resolution&quot;: &quot;4k&quot;,
+    &quot;duration&quot;: 4
+  }&#39; | jq -er &#39;.id // empty&#39;) &amp;&amp; echo &quot;$ARK_ID&quot;
+</code></pre></figure>
+<h3 id="用两张图指定首尾帧">用两张图指定首尾帧</h3>
+<p>准备两张可通过公网 HTTPS 访问的图片。第一张指定开场画面，第二张指定结束画面。复制命令后，按提示粘贴两个地址。</p>
+<figure><pre><code class="language-bash">read -r -p &#39;首帧图片 URL：&#39; FIRST_FRAME_URL
+read -r -p &#39;尾帧图片 URL：&#39; LAST_FRAME_URL
+ARK_ID=$(curl --fail-with-body -sS &quot;$MODELSPAN_ORIGIN/api/v3/contents/generations/tasks&quot; \
+  -H &quot;Authorization: Bearer $MODELSPAN_API_KEY&quot; -H &#39;Content-Type: application/json&#39; \
+  -d &quot;$(jq -n --arg first &quot;$FIRST_FRAME_URL&quot; --arg last &quot;$LAST_FRAME_URL&quot; &#39;{
+    model: &quot;doubao-seedance-2-5-260628&quot;,
+    content: [
+      {type: &quot;text&quot;, text: &quot;从开场画面平滑过渡到结束画面，保持镜头稳定。&quot;},
+      {type: &quot;image_url&quot;, role: &quot;first_frame&quot;, image_url: {url: $first}},
+      {type: &quot;image_url&quot;, role: &quot;last_frame&quot;, image_url: {url: $last}}
+    ],
+    resolution: &quot;720p&quot;, duration: 4, ratio: &quot;adaptive&quot;
+  }&#39;)&quot; | jq -er &#39;.id // empty&#39;) &amp;&amp; echo &quot;$ARK_ID&quot;
+</code></pre></figure>
+<p>只指定开头时，保留 <code>first_frame</code>，删去 <code>last_frame</code>。2.5 的首尾帧任务使用 <code>adaptive</code> 比例，也可省略 <code>ratio</code>。同一任务中，首尾帧不能与其他参考图或参考音频混用。</p>
 <span class="bookmark" id="native-tasks" aria-hidden="true"></span>
 <span class="bookmark" id="native-tasks-title" aria-hidden="true"></span>
 <h3 id="查询任务与下载原片">查询任务与下载原片</h3>
 <p><code>GET /api/v3/contents/generations/tasks/{id}</code></p>
-<p>以下代码接在创建示例之后。创建成功后轮询同一个任务号，出现 <code>succeeded</code> 时读取原片地址。</p>
+<p>运行上面任一条 curl 创建命令后，可在同一终端查询 <code>ARK_ID</code>。状态为 <code>succeeded</code> 时，读取 <code>content.video_url</code>。</p>
+<figure><pre><code class="language-bash">curl --fail-with-body -sS &quot;$MODELSPAN_ORIGIN/api/v3/contents/generations/tasks/$ARK_ID&quot; \
+  -H &quot;Authorization: Bearer $MODELSPAN_API_KEY&quot; \
+  | jq &#39;{id, status, resolution, duration, content, error}&#39;
+</code></pre></figure>
+<p>使用前文的 Python SDK 创建任务时，可用下列代码轮询 <code>job.id</code>。</p>
 <figure><pre><code class="language-python">import time
 
 deadline = time.monotonic() + 1800
@@ -362,6 +395,7 @@ else:
 <h3 id="失败与重试">失败与重试</h3>
 <p>HTTP 错误正文包含 <code>error.code</code> 和 <code>error.message</code>。例如，查询 7 天范围以外的任务号会返回 HTTP 404，错误码为 <code>NotFound</code>。</p>
 <p>创建任务时可附带 <code>Idempotency-Key</code> 请求头（1–128 个无空格的可打印 ASCII 字符）。遇到连接超时，使用原键和原请求体重试。相同键对应不同请求体时返回 HTTP 409。未使用幂等键且未收到任务号时，先查询任务列表，避免重复创建。</p>
+<p>已取得任务号但生成失败时，可<a href="#%E5%A4%B1%E8%B4%A5%E4%BB%BB%E5%8A%A1%E5%A6%82%E4%BD%95%E6%A0%B8%E5%AF%B9%E6%89%A3%E8%B4%B9">按任务号核对扣费和退款</a>。</p>
 </section>
 <section>
 <span class="bookmark" id="legacy" aria-hidden="true"></span>
@@ -418,7 +452,7 @@ VIDEO_ID=$(jq -er &#39;.id&#39; video-created.json)
 <tr>
 <td><code>image_urls</code></td>
 <td>string[]</td>
-<td>每项为公网 HTTPS 图片地址或已就绪的 ModelSpan 素材 URI。纯文本生成时省略。2.0 最多 9 张，2.5 最多 30 张。</td>
+<td>每项为公网 HTTPS 图片地址或已就绪的 ModelSpan 素材 URI。纯文本生成时省略。2.0 最多 9 张，2.5 最多 30 张。各项均作参考图，图片顺序不指定首尾帧。指定开头和结尾请用<a href="#%E7%94%A8%E4%B8%A4%E5%BC%A0%E5%9B%BE%E6%8C%87%E5%AE%9A%E9%A6%96%E5%B0%BE%E5%B8%A7">方舟首尾帧示例</a>。</td>
 </tr>
 <tr>
 <td><code>seconds</code></td>
@@ -462,6 +496,17 @@ VIDEO_ID=$(jq -er &#39;.id&#39; video-created.json)
 </tr>
 </tbody></table>
 </div>
+<h3 id="用-new-api-生成-4k-视频">用 New API 生成 4K 视频</h3>
+<p>用 <code>seedance-2-5</code> 提交 4 秒的 4K 文生视频。<code>seconds</code> 和 <code>resolution</code> 放在 JSON 顶层。命令保存并打印 <code>task_…</code> 编号，可直接接着运行下方的查询脚本。</p>
+<figure><pre><code class="language-bash">VIDEO_ID=$(curl --fail-with-body -sS &quot;$MODELSPAN_ORIGIN/v1/videos&quot; \
+  -H &quot;Authorization: Bearer $MODELSPAN_API_KEY&quot; -H &#39;Content-Type: application/json&#39; \
+  -d &#39;{
+    &quot;model&quot;: &quot;seedance-2-5&quot;,
+    &quot;prompt&quot;: &quot;日光掠过山脊，镜头缓慢前移。&quot;,
+    &quot;resolution&quot;: &quot;4k&quot;,
+    &quot;seconds&quot;: 4
+  }&#39; | jq -er &#39;.id // empty&#39;) &amp;&amp; echo &quot;$VIDEO_ID&quot;
+</code></pre></figure>
 <span class="bookmark" id="result" aria-hidden="true"></span>
 <span class="bookmark" id="result-title" aria-hidden="true"></span>
 <span class="bookmark" id="download" aria-hidden="true"></span>
@@ -499,7 +544,7 @@ done
 <p>查询未知任务或其他账户的任务时，服务返回 HTTP 400。</p>
 <figure><pre><code class="language-json">{&quot;code&quot;:&quot;task_not_exist&quot;,&quot;message&quot;:&quot;task_not_exist&quot;,&quot;data&quot;:null}
 </code></pre></figure>
-<p>核对任务号是否来自本接口，以及密钥所属账户。创建请求返回 400 时查看 <code>error.message</code> 并核对请求字段。任务返回 <code>failed</code> 时停止轮询。提交连接超时且未收到任务号时，先核对使用日志，再决定是否重提。重复提交可能产生第二笔订单。</p>
+<p>核对任务号是否来自本接口，以及密钥所属账户。创建请求返回 400 时查看 <code>error.message</code> 并核对请求字段。任务返回 <code>failed</code> 时停止轮询，按<a href="#%E5%A4%B1%E8%B4%A5%E4%BB%BB%E5%8A%A1%E5%A6%82%E4%BD%95%E6%A0%B8%E5%AF%B9%E6%89%A3%E8%B4%B9">失败单对账说明</a>确认实扣。提交连接超时且未收到任务号时，先核对使用日志，再决定是否重提。重复提交可能产生第二笔订单。</p>
 </section>
 <section>
 <span class="bookmark" id="assets" aria-hidden="true"></span>
@@ -661,35 +706,45 @@ curl -fsS &quot;$MODELSPAN_ORIGIN/v1/billing/usage/$TASK_ID&quot; \
 }
 </code></pre></figure>
 <p>状态为 <code>settled</code> 时，按 <code>charged_usd</code> 对账。该字段已扣除退款。<code>precharged_usd</code> 是提交时预扣的金额，<code>refunded_usd</code> 是已退金额。<code>*_usd</code> 为十进制字符串，<code>*_quota</code> 为整数额度。金额为 <code>null</code> 表示暂无可核实的数值。</p>
+<h3 id="失败任务如何核对扣费">失败任务如何核对扣费</h3>
+<p>如果创建时因参数或鉴权错误被拒，响应中没有任务号，先按错误信息修正请求。如果是连接超时且未收到任务号，受理结果仍不确定。先用原密钥按提交时间<a href="#%E5%88%86%E9%A1%B5%E6%9F%A5%E8%AF%A2%E8%B4%A6%E5%8D%95">查账单</a>，或到<a href="https://tk12.karsop.cn/usage-logs">使用日志</a>核对。</p>
+<p>已经拿到任务号时，用提交任务的同一把 API Key 查询。下列命令显示这笔任务的结算状态、净扣费和退款。</p>
+<figure><pre><code class="language-bash">read -r -p &#39;任务号（cgt-… 或 task_…）：&#39; TASK_ID
+curl --fail-with-body -sS &quot;$MODELSPAN_ORIGIN/v1/billing/usage/$TASK_ID&quot; \
+  -H &quot;Authorization: Bearer $MODELSPAN_API_KEY&quot; \
+  | jq -e &#39;if .error then error(.error.message) else .data |
+      {task_status, billing_status, charged_usd, charged_quota, refunded_usd, refunded_quota} end&#39;
+</code></pre></figure>
 <div class="table-scroll" tabindex="0"><table>
 <thead>
 <tr>
 <th scope="col"><code>billing_status</code></th>
-<th scope="col">含义</th>
+<th scope="col">如何对账</th>
 </tr>
 </thead>
 <tbody><tr>
-<td><code>pending</code></td>
-<td>等待结算。</td>
-</tr>
-<tr>
-<td><code>settled</code></td>
-<td>已结算，可读取净扣费。</td>
-</tr>
-<tr>
 <td><code>refunded</code></td>
-<td>已全额退款。</td>
+<td>已全额退款，净扣费 <code>charged_quota</code> 为 <code>0</code>。</td>
 </tr>
 <tr>
 <td><code>refund_pending</code></td>
-<td>任务失败，退款尚待确认。</td>
+<td>退款尚待确认，稍后用同一任务号再查。<code>null</code> 表示金额待确认。</td>
+</tr>
+<tr>
+<td><code>settled</code></td>
+<td>已结算，读取 <code>charged_usd</code>。如果美元字段为 <code>null</code>，可用 <code>charged_quota</code> 核对平台额度。</td>
+</tr>
+<tr>
+<td><code>pending</code></td>
+<td>等待结算，稍后再查。</td>
 </tr>
 <tr>
 <td><code>unknown</code></td>
-<td>当前记录不足以确认结算或退款。</td>
+<td>现有记录不足以确认扣费或退款，保留任务号供核对。</td>
 </tr>
 </tbody></table>
 </div>
+<p>查询返回 HTTP 404（<code>billing_not_found</code>）时，核对任务号和 API Key。换用同一账户下的另一把密钥也可能返回 404，仅凭这个响应无法判断是否扣过款。</p>
 <h3 id="分页查询账单">分页查询账单</h3>
 <figure><pre><code class="language-bash">curl -fsS --get &quot;$MODELSPAN_ORIGIN/v1/billing/usage&quot; \
   -H &quot;Authorization: Bearer $MODELSPAN_API_KEY&quot; \
