@@ -1,22 +1,20 @@
 # ModelSpan Seedance 视频 API
 
-**Seedance 2.0 标准版和 Seedance 2.5 标准版均支持火山方舟原生视频协议。** 两款也支持 New API。创建视频时，按所用协议复制对应的模型 ID。
+**Seedance 2.0 标准版和 Seedance 2.5 标准版均支持火山方舟原生接口和 ModelSpan 通用视频接口。** 使用方舟 SDK 时填写方舟模型 ID，通过 `/v1/videos` 创建任务时填写通用模型 ID。
 
-| 模型 | 火山方舟原生模型 ID | New API 模型 ID |
+| 模型 | 火山方舟原生模型 ID | ModelSpan 通用模型 ID |
 | --- | --- | --- |
 | Seedance 2.0 标准版 | `doubao-seedance-2-0-260128` | `seedance-2-0` |
 | Seedance 2.5 标准版 | `doubao-seedance-2-5-260628` | `seedance-2-5` |
 
-**确认你的 Key 能用哪款**　用自己的 ModelSpan API Key 调用 `GET /api/v3/models`。返回的 `data[].id` 就是这把 Key 可以填写的方舟模型 ID。[查看查询命令](#模型)
+用当前 API Key 调用 `GET /api/v3/models`，可从 `data[].id` 获取可用的方舟模型 ID。
 
 Seedance 2.0 Fast、2.0 Mini 和 2.5 Flash 暂未开放。
 
 | 接入协议 | 创建任务 | 返回的任务号 | 完成状态 | 成片地址 |
 | --- | --- | --- | --- | --- |
-| [火山方舟原生协议](#火山方舟原生协议) | `POST /api/v3/contents/generations/tasks` | `cgt-…` | `succeeded` | `content.video_url` |
-| [New API 默认视频接口](#new-api-默认视频接口) | `POST /v1/videos` | `task_…` | `completed` | `video_url` |
-
-常用示例　[方舟 4K](#用方舟生成-4k-视频) · [New API 4K](#用-new-api-生成-4k-视频) · [指定首尾帧](#用两张图指定首尾帧) · [失败单查扣费](#失败任务如何核对扣费)
+| [火山方舟原生接口](#火山方舟原生接口) | `POST /api/v3/contents/generations/tasks` | `cgt-…` | `succeeded` | `content.video_url` |
+| [ModelSpan 通用视频接口](#modelspan-通用视频接口) | `POST /v1/videos` | `task_…` | `completed` | `video_url` |
 
 ## 鉴权与模型
 
@@ -33,28 +31,11 @@ export REFERENCE_IMAGE_URL="https://cdn.translate.alibaba.com/r/wanx-demo-1.png"
 | Seedance 2.0 标准版 | `480p`、`720p`、`1080p` | 4–15 秒 |
 | Seedance 2.5 标准版 | `480p`、`720p`、`1080p`、`4k` | 4–30 秒 |
 
-4K 请求使用小写 `"4k"`。方舟原生协议另支持 `duration: -1`，由模型选择时长。当前支持公网参考图，参考视频输入暂未开放。
+火山方舟原生接口另支持 `duration: -1`，由模型选择时长。当前支持公网参考图，参考视频输入暂未开放。
 
-## 火山方舟原生协议
+## 火山方舟原生接口
 
 方舟 SDK 的 `base_url` 为 `https://tk12.karsop.cn/api/v3`，`api_key` 填 ModelSpan API Key。视频创建、查询和公网参考图可按本节接入。方舟原生私有素材库（`CreateAsset`、`asset-…`）暂未开放。
-
-### 模型
-
-用提交视频时的同一把 Key 查询方舟原生视频模型。模型列表会随所属分组和密钥的模型权限变化。New API 的 `GET /v1/models` 用于查询其通用模型列表。
-
-```bash
-curl --fail-with-body -sS "$MODELSPAN_ORIGIN/api/v3/models" \
-  -H "Authorization: Bearer $MODELSPAN_API_KEY" | jq -r 'if .error then error(.error.message) else [.data[].id] end'
-```
-
-命令会打印模型 ID 数组。下例对应两款模型均已开通的 Key。
-
-```json
-["doubao-seedance-2-0-260128", "doubao-seedance-2-5-260628"]
-```
-
-只返回一项，就使用该项的完整 ID。HTTP 200 且 `data` 为空数组时，当前 Key 没有可用的方舟原生视频模型，可在控制台核对密钥的分组和模型权限。HTTP 401 表示鉴权失败，请检查 Bearer 请求头和密钥。
 
 ### 创建任务
 
@@ -96,11 +77,7 @@ job = tasks.create(
 print(job.id)
 ```
 
-HTTP 200 时返回方舟任务号。后续查询和对账均使用这个 `id`。
-
-```json
-{"id": "cgt-<任务号>"}
-```
+#### 创建请求参数
 
 | 请求字段 | 类型 | 说明 |
 | --- | --- | --- |
@@ -111,7 +88,7 @@ HTTP 200 时返回方舟任务号。后续查询和对账均使用这个 `id`。
 | `seed` | integer | 随机种子，取值 −1 至 2147483647。 |
 | `generate_audio`、`watermark` | boolean | 分别控制生成音轨和添加画面水印。 |
 | `callback_url` | string | 接收任务状态通知的公网 HTTPS 地址。 |
-| `return_last_frame` | boolean | 传 `true` 时，完成后可从 `content.last_frame_url` 取得末帧图片。 |
+| `return_last_frame` | boolean | 传 `true` 请求末帧。生成末帧后，查询响应会包含 `content.last_frame_url`。 |
 | `draft`、`output_format` | boolean、string | 2.5 支持 480p 样片。2.5 的输出格式可选 `mp4` 或 `mov`。 |
 | `execution_expires_after`、`priority` | integer | 分别为任务执行时限（3600–259200 秒）和优先级（0–9）。 |
 | `service_tier` | string | `default` 或 `flex`。 |
@@ -121,19 +98,12 @@ HTTP 200 时返回方舟任务号。后续查询和对账均使用这个 `id`。
 
 **2.5 样片**　创建时传 `draft: true`，样片分辨率为 `480p`。样片成功后，使用相同模型再次创建任务，`content` 只传 `[{"type":"draft_task","draft_task":{"id":"cgt-<样片任务号>"}}]`。正式片继承样片生成参数，输出 `1080p`。
 
-### 用方舟生成 4K 视频
+#### 创建成功响应
 
-用 Seedance 2.5 生成一段 4 秒的 4K 视频。下面的命令保存并打印本次任务的 `cgt-…` 编号。
+HTTP 200。响应体只有 `id`。用这个方舟任务号[查询生成结果](#查询任务与下载原片)或[查询账单](#按任务查询账单)。
 
-```bash
-ARK_ID=$(curl --fail-with-body -sS "$MODELSPAN_ORIGIN/api/v3/contents/generations/tasks" \
-  -H "Authorization: Bearer $MODELSPAN_API_KEY" -H 'Content-Type: application/json' \
-  -d '{
-    "model": "doubao-seedance-2-5-260628",
-    "content": [{"type": "text", "text": "日光掠过山脊，镜头缓慢前移。"}],
-    "resolution": "4k",
-    "duration": 4
-  }' | jq -er '.id // empty') && echo "$ARK_ID"
+```json
+{"id": "cgt-<任务号>"}
 ```
 
 ### 用两张图指定首尾帧
@@ -162,15 +132,59 @@ ARK_ID=$(curl --fail-with-body -sS "$MODELSPAN_ORIGIN/api/v3/contents/generation
 
 `GET /api/v3/contents/generations/tasks/{id}`
 
-运行上面任一条 curl 创建命令后，可在同一终端查询 `ARK_ID`。状态为 `succeeded` 时，读取 `content.video_url`。
+用 curl 创建任务并保存 `ARK_ID` 后，可在同一终端查询进度。状态为 `succeeded` 时，读取 `content.video_url`。
 
 ```bash
 curl --fail-with-body -sS "$MODELSPAN_ORIGIN/api/v3/contents/generations/tasks/$ARK_ID" \
-  -H "Authorization: Bearer $MODELSPAN_API_KEY" \
-  | jq '{id, status, resolution, duration, content, error}'
+  -H "Authorization: Bearer $MODELSPAN_API_KEY" | jq .
 ```
 
-使用前文的 Python SDK 创建任务时，可用下列代码轮询 `job.id`。
+#### 查询成功响应
+
+以下是 Seedance 2.0 标准版一笔 480p、4 秒参考图任务的完整查询回包。任务号和签名地址已脱敏。
+
+```json
+{
+  "id": "cgt-<任务号>",
+  "model": "doubao-seedance-2-0-260128",
+  "status": "succeeded",
+  "created_at": 1796641593,
+  "updated_at": 1796641811,
+  "content": {
+    "video_url": "https://ark-acg-cn-beijing.tos-cn-beijing.volces.com/<对象路径>?<签名参数>"
+  },
+  "resolution": "480p",
+  "duration": 4,
+  "ratio": "9:16",
+  "framespersecond": 24,
+  "seed": 17,
+  "generate_audio": false,
+  "draft": false,
+  "output_format": "mp4",
+  "execution_expires_after": 172800,
+  "priority": 0,
+  "service_tier": "default",
+  "usage": {
+    "completion_tokens": 40594,
+    "total_tokens": 40594
+  }
+}
+```
+
+| 返回条件 | 查询响应字段 |
+| --- | --- |
+| 每次查询成功 | `id`、`model`、`status`、`created_at`、`updated_at`。时间戳单位为秒。 |
+| `status` 为 `succeeded` | `content.video_url`、`resolution`、`duration`、`usage.completion_tokens`、`usage.total_tokens`。在签名到期前对完整的 `video_url` 发起 GET 即可下载，无需 API Key。 |
+| 任务结果含有对应参数 | `ratio`、`seed`、`generate_audio`、`draft`、`output_format`、`framespersecond`、`execution_expires_after`、`priority`、`service_tier`。 |
+| 任务产生末帧或关联样片 | 有有效末帧地址时返回 `content.last_frame_url`。结果中有有效的方舟样片任务号时返回 `draft_task_id`。 |
+| 任务结果包含网页搜索或安全标识 | 网页搜索工具可返回 `tools`，成功结果有工具用量时可返回 `usage.tool_usage.web_search`。`safety_identifier` 仅在与请求中的值一致时返回。 |
+| `status` 为 `failed` 或 `expired` | `error.code` 和 `error.message`。 |
+
+`watermark`、`callback_url` 和 `return_last_frame` 只在创建时传入。请求中的 `content` 是提示词和参考素材的数组，成功回包中的 `content` 是包含成片地址的对象。
+
+#### SDK 轮询
+
+`queued` 表示排队，`running` 表示生成中。使用前文的 Python SDK 创建任务时，可用下列代码轮询 `job.id`。
 
 ```python
 import time
@@ -188,25 +202,6 @@ while time.monotonic() < deadline:
 else:
     raise TimeoutError(f"稍后用任务号 {job.id} 继续查询")
 ```
-
-以下为一笔 Seedance 2.0 参考图任务的成功响应节选。任务号和签名地址已脱敏。
-
-```json
-{
-  "id": "cgt-<任务号>",
-  "model": "doubao-seedance-2-0-260128",
-  "status": "succeeded",
-  "content": {
-    "video_url": "https://ark-acg-cn-beijing.tos-cn-beijing.volces.com/<对象路径>?<签名参数>"
-  },
-  "resolution": "480p",
-  "duration": 4,
-  "ratio": "9:16",
-  "usage": {"completion_tokens": 40594, "total_tokens": 40594}
-}
-```
-
-`queued` 表示排队中，`running` 表示正在生成。`failed`、`expired`、`cancelled` 均为终态，任务失败时可读 `error`。成功时，`content.video_url` 指向火山签名原片。对完整签名地址发起 GET，可在链接过期前下载文件。下载请求无需 API Key。
 
 ### 列表、取消与回调
 
@@ -226,7 +221,7 @@ HTTP 错误正文包含 `error.code` 和 `error.message`。例如，查询 7 天
 
 已取得任务号但生成失败时，可[按任务号核对扣费和退款](#失败任务如何核对扣费)。
 
-## New API 默认视频接口
+## ModelSpan 通用视频接口
 
 从 `POST /v1/videos` 创建任务，保存返回的 `task_…` 编号。查询成功后，成片地址在响应顶层的 `video_url`。以下命令在 Bash 中运行。
 
@@ -281,21 +276,6 @@ VIDEO_ID=$(jq -er '.id' video-created.json)
 | `callback_url` | string | 接收任务状态通知的公网 HTTPS 地址。回调使用本接口的 `task_…` 编号。 |
 | `draft` | boolean | 2.5 可传 `true` 创建 480p 样片。 |
 | `n` | integer | 单次请求生成一个视频。可省略，传入时取 `1`。 |
-
-### 用 New API 生成 4K 视频
-
-用 `seedance-2-5` 提交 4 秒的 4K 文生视频。`seconds` 和 `resolution` 放在 JSON 顶层。命令保存并打印 `task_…` 编号，可直接接着运行下方的查询脚本。
-
-```bash
-VIDEO_ID=$(curl --fail-with-body -sS "$MODELSPAN_ORIGIN/v1/videos" \
-  -H "Authorization: Bearer $MODELSPAN_API_KEY" -H 'Content-Type: application/json' \
-  -d '{
-    "model": "seedance-2-5",
-    "prompt": "日光掠过山脊，镜头缓慢前移。",
-    "resolution": "4k",
-    "seconds": 4
-  }' | jq -er '.id // empty') && echo "$VIDEO_ID"
-```
 
 ### 查询任务与下载成片
 
@@ -381,7 +361,7 @@ curl -fsS -H "$AUTH" "$ASSETS/items/$ASSET_ID" | jq '.data | {id, status, uri}'
 | `data.status` | 处理方式 |
 | --- | --- |
 | `processing` | 图片仍在处理，稍后再次查询图片 ID。 |
-| `active` | 复制 `data.uri`（格式为 `asset://<图片 UUID>`），填入 New API 视频请求的 `image_urls` 数组。该字段也接受公网 HTTPS 图片地址。 |
+| `active` | 复制 `data.uri`（格式为 `asset://<图片 UUID>`），填入 ModelSpan 通用视频接口的 `image_urls` 数组。该字段也接受公网 HTTPS 图片地址。 |
 | `failed` | 检查源文件及其访问权限，修正后重新注册。 |
 
 素材按账户归属。其他账户查询该素材会收到 HTTP 404。同一视频需要多张已注册图片时，放在同一个素材组可确保素材归属一致。跨组引用若返回 HTTP 400（`incompatible_asset_accounts`），把要搭配的图片注册到同一组后重试。HTTP 409（`asset_not_ready`）表示引用的图片尚未就绪。
