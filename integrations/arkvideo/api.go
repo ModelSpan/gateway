@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"strings"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
+	"github.com/gin-gonic/gin/render"
 	"gorm.io/gorm"
 )
 
@@ -33,7 +35,7 @@ func SelectRoute(fallback gin.HandlerFunc) gin.HandlerFunc {
 			var identity struct {
 				Model string `json:"model"`
 			}
-			if err := common.UnmarshalBodyReusable(c, &identity); err == nil && modelAlias(identity.Model) != "" {
+			if err := common.UnmarshalBodyReusable(c, &identity); err == nil && ModelAlias(identity.Model) != "" {
 				c.Next()
 				return
 			}
@@ -90,6 +92,7 @@ type reply struct {
 }
 
 const replyKey = "modelspan_ark_reply"
+const deliveredOrderKey = "modelspan_ark_delivered_order"
 
 func respond(c *gin.Context, status int, body any) { c.Set(replyKey, reply{status, body}); c.Abort() }
 
@@ -139,7 +142,26 @@ func withEnvelope(c *gin.Context, run gin.HandlerFunc) {
 	c.Header("Cache-Control", "no-store")
 	if value, ok := c.Get(replyKey); ok {
 		result := value.(reply)
-		c.JSON(result.status, result.body)
+		pending, trackDelivery := c.Get(deliveredOrderKey)
+		if !trackDelivery {
+			c.JSON(result.status, result.body)
+			return
+		}
+		c.Status(result.status)
+		if err := render.WriteJSON(writer, result.body); err != nil {
+			return
+		}
+		// A disconnected SDK may replay its original POST without a key.
+		// Keep the reservation until the successful reply has been written.
+		if err := http.NewResponseController(writer).Flush(); err != nil || c.Request.Context().Err() != nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 5*time.Second)
+		defer cancel()
+		if err := model.DB.WithContext(ctx).Model(&order{}).
+			Where("task_id = ? AND pending_hash IS NOT NULL", pending).Update("pending_hash", nil).Error; err != nil {
+			common.SysError("ModelSpan video delivery could not release its pending reservation")
+		}
 		return
 	}
 	status := w.status
@@ -169,7 +191,7 @@ func OpenAICallback() gin.HandlerFunc {
 		}
 		c.Request.Body = io.NopCloser(common.NewReplayableBodyReader(storage))
 		fields, err := common.ReadBodyJSONFields(storage, "callback_url", "model")
-		if err != nil || !fields[0].Exists() || modelAlias(fields[1].String()) == "" {
+		if err != nil || !fields[0].Exists() || ModelAlias(fields[1].String()) == "" {
 			c.Next()
 			return
 		}
@@ -189,9 +211,22 @@ func submitVideo(c *gin.Context, format string) {
 		reject(c, 400, "InvalidParameter", "Send one JSON video request.")
 		return
 	}
+	if format == "" {
+		// The official Python SDK serializes every unset option as null.
+		// Apply the same defaults and reservation hash as an omitted option.
+		for _, field := range []string{
+			"callback_url", "safety_identifier", "return_last_frame", "service_tier", "execution_expires_after", "priority",
+			"generate_audio", "draft", "camera_fixed", "watermark", "seed", "resolution", "ratio", "duration",
+			"frames", "tools", "output_format", "omni_reference_task_type",
+		} {
+			if string(body[field]) == "null" {
+				delete(body, field)
+			}
+		}
+	}
 	var name, callback string
 	_ = common.Unmarshal(body["model"], &name)
-	name = modelAlias(name)
+	name = ModelAlias(name)
 	if name == "" {
 		reject(c, 400, "InvalidModel", "The selected model is unavailable.")
 		return
@@ -244,10 +279,12 @@ func submitVideo(c *gin.Context, format string) {
 		reject(c, 500, "ServiceUnavailable", "Could not reserve this video request.")
 		return
 	}
-	if key == "" {
+	if key == "" && format == "openai_video" {
 		key = o.AutoKey
 	}
-	c.Header("Idempotency-Key", key)
+	if key != "" {
+		c.Header("Idempotency-Key", key)
+	}
 	if fresh {
 		inner, err := common.Marshal(body)
 		if err != nil {
@@ -277,6 +314,15 @@ func submitVideo(c *gin.Context, format string) {
 		response := capture(writer)
 		c.Writer = response
 		func() {
+			// The host selects and bills by the existing short model name. Give
+			// this one authorized dispatch the corresponding alias only.
+			if common.GetContextKeyBool(c, constant.ContextKeyTokenModelLimitEnabled) {
+				limits, _ := common.GetContextKeyType[map[string]bool](c, constant.ContextKeyTokenModelLimit)
+				dispatched := maps.Clone(limits)
+				dispatched[name] = true
+				common.SetContextKey(c, constant.ContextKeyTokenModelLimit, dispatched)
+				defer common.SetContextKey(c, constant.ContextKeyTokenModelLimit, limits)
+			}
 			defer func() {
 				c.Writer = writer
 				c.Request = orig
@@ -333,7 +379,10 @@ func resolveDraft(db *gorm.DB, owner int, body map[string]json.RawMessage) error
 }
 
 func awaitOfficial(c *gin.Context, o *order) {
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 45*time.Second)
+	// The receipt can arrive on a later polling cycle, especially when a
+	// reference asset is being prepared. Keep the create call open and let
+	// an ordinary resubmission rejoin the reservation after a transport timeout.
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Minute)
 	defer cancel()
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
@@ -352,20 +401,17 @@ func awaitOfficial(c *gin.Context, o *order) {
 			if ctx.Err() != nil {
 				break
 			}
-			reject(c, 503, "ServiceUnavailable", "Could not query the submitted task. Retry with the same Idempotency-Key.")
+			reject(c, 503, "ServiceUnavailable", "The video task is temporarily unavailable.")
 			return
 		}
 		if errors.Is(err, gorm.ErrRecordNotFound) && time.Since(o.CreatedAt) > 4*time.Minute {
-			reject(c, 503, "SubmissionUnconfirmed", "The submitted request could not be confirmed. Keep this Idempotency-Key for support.")
+			reject(c, 503, "ServiceUnavailable", "The video task is temporarily unavailable.")
 			return
 		}
 		openAIReady := o.CallbackFormat == "openai_video" && task != nil
 		if openAIReady || o.OfficialID != nil {
 			if o.PendingHash != nil {
-				if err := db.Model(o).Where("pending_hash IS NOT NULL").Update("pending_hash", nil).Error; err != nil {
-					reject(c, 503, "ServiceUnavailable", "Retry with the same Idempotency-Key.")
-					return
-				}
+				c.Set(deliveredOrderKey, o.TaskID)
 			}
 			if openAIReady {
 				respond(c, 200, task.ToOpenAIVideo())
@@ -376,10 +422,14 @@ func awaitOfficial(c *gin.Context, o *order) {
 		}
 		if task != nil && task.Status == model.TaskStatusFailure {
 			if err := db.Model(o).Updates(map[string]any{"failure_status": 422, "pending_hash": nil, "callback_next_at": -1}).Error; err != nil {
-				reject(c, 503, "ServiceUnavailable", "Retry with the same Idempotency-Key.")
+				reject(c, 503, "ServiceUnavailable", "The video task is temporarily unavailable.")
 				return
 			}
 			reject(c, 422, "GenerationFailed", "The task failed before Ark assigned a task ID.")
+			return
+		}
+		if task != nil && task.Status == model.TaskStatusSuccess {
+			reject(c, 502, "ServiceUnavailable", "The video task receipt is incomplete.")
 			return
 		}
 		select {
@@ -387,45 +437,21 @@ func awaitOfficial(c *gin.Context, o *order) {
 		case <-tick.C:
 			// A concurrent submit may save a terminal pre-submission error.
 			if err := db.Where("task_id = ?", o.TaskID).Take(o).Error; err != nil && ctx.Err() == nil {
-				reject(c, 503, "ServiceUnavailable", "Retry with the same Idempotency-Key.")
+				reject(c, 503, "ServiceUnavailable", "The video task is temporarily unavailable.")
 				return
 			}
 		}
 	}
 	c.Header("Retry-After", "3")
-	reject(c, 503, "TaskIdPending", "The request is reserved. Retry the same request with the same Idempotency-Key to receive its task ID.")
+	reject(c, 503, "ServiceUnavailable", "The video task is temporarily unavailable.")
 }
 
 func Query(c *gin.Context) {
-	owner := c.GetInt("id")
-	if owner <= 0 {
-		reject(c, 401, "AuthenticationError", "A valid API key is required.")
+	o, task, ok := customerTask(c)
+	if !ok {
 		return
 	}
-	db := model.DB.WithContext(c.Request.Context())
-	var o order
-	if err := db.Where("owner_id = ? AND official_id = ?", owner, c.Param("task_id")).Take(&o).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			reject(c, 404, "NotFound", "The requested task was not found.")
-		} else {
-			reject(c, 503, "ServiceUnavailable", "The task could not be retrieved.")
-		}
-		return
-	}
-	if o.OfficialID == nil || *o.OfficialID != c.Param("task_id") {
-		reject(c, 404, "NotFound", "The requested task was not found.")
-		return
-	}
-	task, err := syncOrder(db, &o)
-	if err != nil || task == nil {
-		reject(c, 503, "ServiceUnavailable", "The task could not be retrieved.")
-		return
-	}
-	if !tokenAllows(c, task.Properties.OriginModelName) {
-		reject(c, 403, "AccessDenied", "This model is unavailable for this API key.")
-		return
-	}
-	out, err := officialSnapshot(task, *o.OfficialID)
+	out, err := orderSnapshot(task, o)
 	if err != nil {
 		reject(c, 502, "InvalidTaskResult", "The official task result is incomplete.")
 		return
@@ -438,5 +464,10 @@ func tokenAllows(c *gin.Context, name string) bool {
 		return true
 	}
 	limits, _ := common.GetContextKeyType[map[string]bool](c, constant.ContextKeyTokenModelLimit)
-	return middleware.TokenModelLimitAllows(limits, name)
+	if middleware.TokenModelLimitAllows(limits, name) {
+		return true
+	}
+	alias := ModelAlias(name)
+	return alias != "" && (middleware.TokenModelLimitAllows(limits, alias) ||
+		middleware.TokenModelLimitAllows(limits, OfficialModel(alias)))
 }

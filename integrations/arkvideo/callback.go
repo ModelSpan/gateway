@@ -132,7 +132,7 @@ func deliverCallback(db *gorm.DB, job order, now time.Time, client *http.Client)
 		case job.CallbackFormat == "openai_video":
 			body, err = openAISnapshot(task)
 		case job.OfficialID != nil:
-			body, err = officialSnapshot(task, *job.OfficialID)
+			body, err = orderSnapshot(task, &job)
 		default:
 			return leased().Update("callback_next_at", now.Add(5*time.Second).Unix()).Error
 		}

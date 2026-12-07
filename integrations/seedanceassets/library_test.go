@@ -531,6 +531,12 @@ func TestTwoAssetChannels(t *testing.T) {
 }
 
 func TestArkAssetLifecycle(t *testing.T) {
+	for _, mode := range []string{"verified", "relay"} {
+		t.Run(mode, func(t *testing.T) { testArkAssetLifecycle(t, mode) })
+	}
+}
+
+func testArkAssetLifecycle(t *testing.T, mode string) {
 	// The two optional DSNs must refer to disposable, initially empty databases.
 	var driver gorm.Dialector = sqlite.Open(":memory:")
 	versionQuery := "SELECT sqlite_version()"
@@ -567,37 +573,54 @@ func TestArkAssetLifecycle(t *testing.T) {
 	// Verify both a fresh table and a real upgrade from the released UUID
 	// layout on every invocation. The namespacing is needed because PostgreSQL
 	// index names are schema-wide, including those on the actual resource table.
-	for _, upgrade := range []bool{false, true} {
+	for _, layout := range []string{"fresh", "uuid", "native"} {
 		suffix := strings.ReplaceAll(common.GetUUID(), "-", "")[:9]
 		table := "ms_asset_migration_" + suffix
 		var before, after []reflect.StructField
 		for f := range reflect.TypeFor[resource]().Fields() {
 			f.Tag = reflect.StructTag(strings.ReplaceAll(string(f.Tag), "idx_modelspan_asset_", "ix_"+suffix+"_"))
 			after = append(after, f)
-			if f.Name != "NativeID" && f.Name != "ArkAccount" {
+			if f.Name != "PublicProject" && (layout != "uuid" || f.Name != "NativeID" && f.Name != "ArkAccount") {
 				before = append(before, f)
 			}
 		}
 		t.Cleanup(func() { require.NoError(t, db.Migrator().DropTable(table)) })
 		col := func(fields []reflect.StructField) any { return reflect.New(reflect.StructOf(fields)).Interface() }
 		const oldUUID = "236e4e7c-eadc-45c8-a82a-8d323448d298"
-		if upgrade {
+		if layout != "fresh" {
 			prior := col(before)
 			require.NoError(t, db.Table(table).AutoMigrate(prior))
 			val := reflect.ValueOf(prior).Elem()
 			for k, v := range map[string]string{"ID": oldUUID, "Kind": "image", "UpstreamID": "existing-reference", "UpstreamURI": "asset://existing-reference", "RequestKey": digest("old-idempotency")} {
 				val.FieldByName(k).SetString(v)
 			}
+			if layout == "native" {
+				id := "asset-20261201000000-old"
+				val.FieldByName("NativeID").Set(reflect.ValueOf(&id))
+				val.FieldByName("ArkAccount").SetString("old-account")
+			}
 			require.NoError(t, db.Table(table).Create(prior).Error)
 		}
 		for range 2 {
 			require.NoError(t, db.Table(table).AutoMigrate(col(after)))
 		}
-		if upgrade {
+		if layout != "fresh" {
 			var old resource
 			require.NoError(t, db.Table(table).Where("id = ?", oldUUID).Take(&old).Error)
 			assert.Equal(t, "asset://existing-reference", old.UpstreamURI)
-			assert.Nil(t, old.NativeID)
+			assert.Empty(t, old.PublicProject)
+			if layout == "uuid" {
+				assert.Nil(t, old.NativeID)
+			} else {
+				require.NotNil(t, old.NativeID)
+				assert.Equal(t, "asset-20261201000000-old", *old.NativeID)
+				assert.Equal(t, "old-account", old.ArkAccount)
+			}
+			var matching int64
+			require.NoError(t, db.Table(table).Scopes(inProject("default")).Count(&matching).Error)
+			assert.EqualValues(t, 1, matching)
+			require.NoError(t, db.Table(table).Scopes(inProject("other")).Count(&matching).Error)
+			assert.Zero(t, matching)
 			duplicate := resource{ID: common.GetUUID(), RequestKey: old.RequestKey}
 			require.Error(t, db.Table(table).Create(&duplicate).Error)
 		}
@@ -626,7 +649,7 @@ func TestArkAssetLifecycle(t *testing.T) {
 	groupID := "group-20261207172151-" + seed[:5]
 	imageID := "asset-20261207172151-" + seed[:5]
 	createGroupCount, createAssetCount, officialReads := 0, 0, 0
-	refuseProof := true
+	refuseProof := mode == "verified"
 	var seenList bool
 	api := &http.Client{Transport: assetRoundTripper(func(req *http.Request) (*http.Response, error) {
 		writer := httptest.NewRecorder()
@@ -645,8 +668,13 @@ func TestArkAssetLifecycle(t *testing.T) {
 				fmt.Fprintf(writer, `{"Result":{"Id":"%s"}}`, imageID)
 			}
 		case "GetAssetGroup", "GetAsset", "ListAssets", "ListAssetGroups":
-			assert.Equal(t, "ark.cn-beijing.volcengineapi.com", req.Host)
-			assert.True(t, strings.HasPrefix(req.Header.Get("Authorization"), "HMAC-SHA256 Credential=official-test-ak/"))
+			if mode == "verified" {
+				assert.Equal(t, "ark.cn-beijing.volcengineapi.com", req.Host)
+				assert.True(t, strings.HasPrefix(req.Header.Get("Authorization"), "HMAC-SHA256 Credential=official-test-ak/"))
+			} else {
+				assert.Equal(t, "corp.tokenstack.cc", req.Host)
+				assert.Equal(t, "Bearer opaque-provider-token", req.Header.Get("Authorization"))
+			}
 			officialReads++
 			if refuseProof {
 				writer.WriteHeader(404)
@@ -679,7 +707,13 @@ func TestArkAssetLifecycle(t *testing.T) {
 	t.Setenv("MODELSPAN_ARK_ASSET_ACCESS_KEY_ID", "official-test-ak")
 	t.Setenv("MODELSPAN_ARK_ASSET_CHANNEL", strconv.Itoa(chID))
 	ark := configuredARK()
+	ark.mode = mode
 	ark.sk = "official-test-sk"
+	t.Setenv("MODELSPAN_ARK_ASSET_MODE", mode)
+	if mode == "relay" {
+		t.Setenv("MODELSPAN_ARK_ASSET_ACCESS_KEY_ID", "")
+		ark.ak, ark.sk = "", ""
+	}
 	ark.client = api
 	ch := assetChannel{chID, providerTokenStack, tokenStackPlugin, digest("opaque-provider-token"), tokenStackClient{"https://corp.tokenstack.cc", "opaque-provider-token", api}}
 	lib := library{db, []int{chID}, func(int) (assetChannel, error) { return ch, nil }}
@@ -721,9 +755,11 @@ func TestArkAssetLifecycle(t *testing.T) {
 	assert.Zero(t, createGroupCount)
 	createBody := `{"Name":"library"}`
 	resp := serve(request(path("CreateAssetGroup"), createBody, "group1"))
-	require.Equal(t, 503, resp.Code, resp.Body.String())
-	refuseProof = false
-	resp = serve(request(path("CreateAssetGroup"), createBody, "group1"))
+	if mode == "verified" {
+		require.Equal(t, 503, resp.Code, resp.Body.String())
+		refuseProof = false
+		resp = serve(request(path("CreateAssetGroup"), createBody, "group1"))
+	}
 	require.Equal(t, 200, resp.Code, resp.Body.String())
 	assert.Contains(t, resp.Body.String(), groupID)
 	assert.Equal(t, 1, createGroupCount)
@@ -737,7 +773,7 @@ func TestArkAssetLifecycle(t *testing.T) {
 	require.Equal(t, 200, resp.Code)
 	assert.NotContains(t, resp.Body.String(), "private.example.com")
 	assert.NotContains(t, resp.Body.String(), "internalproject")
-	media := fmt.Sprintf(`{"model":"seedance-2-5","content":[{"type":"image_url","image_url":{"url":"asset://%s"},"role":"reference_image"}]}`, imageID)
+	media := fmt.Sprintf(`{"model":"doubao-seedance-2-5-260628","content":[{"type":"image_url","image_url":{"url":"asset://%s"},"role":"reference_image"}]}`, imageID)
 	require.Equal(t, 200, serve(request("/video", media, "")).Code)
 	chk := serve(request(path("ListAssets"), `{"PageNumber":1,"PageSize":10,"Filter":{"GroupIds":["group-20261206000000-other"]}}`, ""))
 	require.Equal(t, 200, chk.Code)

@@ -57,5 +57,9 @@ func setArkVideoRouter(engine *gin.Engine) error {
 	create := []gin.HandlerFunc{arkvideo.SelectRoute(defaultPluginDispatcher.dispatch), middleware.RouteTag("relay"), arkvideo.Envelope(), middleware.TokenAuth(), arkvideo.Submit()}
 	engine.POST(arkvideo.Path, append(create, videoSubmitHandlers()...)...)
 	engine.GET(arkvideo.Path+"/:task_id", arkvideo.SelectRoute(defaultPluginDispatcher.dispatch), middleware.RouteTag("relay"), arkvideo.Envelope(), middleware.TokenAuth(), arkvideo.Query)
+	engine.GET("/api/v3/models", middleware.RouteTag("relay"), arkvideo.Envelope(), middleware.TokenAuth(), arkvideo.Models)
+	manage := engine.Group(arkvideo.Path, middleware.RouteTag("relay"), arkvideo.Envelope(), middleware.TokenAuth())
+	manage.GET("", arkvideo.List)
+	manage.DELETE("/:task_id", arkvideo.Delete)
 	return nil
 }

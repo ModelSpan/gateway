@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/integrations/arkvideo"
 	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
@@ -36,7 +37,7 @@ func (l library) prepareVideo(c *gin.Context) {
 		return
 	}
 	fields, err := common.ReadBodyJSONFields(storage, "image_urls", "content", "model")
-	if err != nil || (!fields[0].Exists() && (!fields[1].Exists() || standardArkModel(fields[2].String()) == "")) {
+	if err != nil || (!fields[0].Exists() && (!fields[1].Exists() || arkvideo.ModelAlias(fields[2].String()) == "")) {
 		c.Next()
 		return
 	}
@@ -53,7 +54,7 @@ func (l library) prepareVideo(c *gin.Context) {
 	var modelName string
 	_ = json.Unmarshal(body["model"], &modelName)
 	modelName = strings.ToLower(modelName)
-	if alias := standardArkModel(modelName); alias != "" {
+	if alias := arkvideo.ModelAlias(modelName); alias != "" {
 		modelName = alias
 	}
 	if native {
@@ -281,17 +282,6 @@ func LimitVideoSubmitRetries(c *gin.Context) {
 			ChannelId: channelID, Source: dto.ChannelPinSource("video_single_attempt"),
 			Rank: dto.PinRankOriginTask, RetryMode: dto.PinRetrySingleAttempt,
 		})
-	}
-}
-
-func standardArkModel(name string) string {
-	switch strings.ToLower(name) {
-	case "seedance-2-0", "doubao-seedance-2-0-260128":
-		return "seedance-2-0"
-	case "seedance-2-5", "doubao-seedance-2-5-260628":
-		return "seedance-2-5"
-	default:
-		return ""
 	}
 }
 

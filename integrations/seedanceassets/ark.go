@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -21,6 +22,8 @@ import (
 
 const arkEndpoint = "https://ark.cn-beijing.volcengineapi.com/"
 
+var projectName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
+
 var nativeID = regexp.MustCompile(`^(asset|group)-[0-9]{14}-[a-z0-9]+$`)
 
 type arkLibrary struct {
@@ -30,15 +33,25 @@ type arkLibrary struct {
 }
 
 func configuredARK() arkLibrary {
-	return arkLibrary{
+	a := arkLibrary{
 		channelID: common.GetEnvOrDefault("MODELSPAN_ARK_ASSET_CHANNEL", 0),
-		mode:      common.GetEnvOrDefaultString("MODELSPAN_ARK_ASSET_MODE", "verified"),
+		mode:      os.Getenv("MODELSPAN_ARK_ASSET_MODE"),
 		project:   common.GetEnvOrDefaultString("MODELSPAN_ARK_ASSET_PROJECT", "default"),
 		ak:        os.Getenv("MODELSPAN_ARK_ASSET_ACCESS_KEY_ID"), sk: os.Getenv("MODELSPAN_ARK_ASSET_SECRET_ACCESS_KEY"),
 		client: assetHTTP,
 	}
+	if a.mode == "" {
+		a.mode = "verified"
+		if a.ak == "" && a.sk == "" {
+			a.mode = "relay"
+		}
+	}
+	return a
 }
 func (a arkLibrary) validate() error {
+	if a.mode == "relay" {
+		return nil
+	}
 	if a.ak == "" || a.sk == "" || (a.mode != "direct" && a.mode != "verified") {
 		return errors.New("native asset library needs a paired video channel, an official project credential and mode direct or verified")
 	}
@@ -51,13 +64,19 @@ func (a arkLibrary) paired(ch assetChannel) bool {
 	switch a.mode {
 	case "direct":
 		return ch.provider == providerArk
-	case "verified":
+	case "relay", "verified":
 		return ch.provider == providerTokenStack
 	default:
 		return false
 	}
 }
-func (a arkLibrary) account() string { return digest(a.ak + "\n" + a.project) }
+func (a arkLibrary) account() string {
+	if a.mode == "relay" {
+		// resources() also scopes this namespace by the actual channel and credential.
+		return digest("ark-relay")
+	}
+	return digest(a.ak + "\n" + a.project)
+}
 func validNative(kind, id string) bool {
 	prefix := "asset-"
 	if kind == "ark_group" {
@@ -83,16 +102,20 @@ type arkItem struct {
 	CreateTime        string                          `json:",omitempty"`
 	UpdateTime        string                          `json:",omitempty"`
 	LastInferenceTime string                          `json:",omitempty"`
+	Moderation        *struct{ Strategy string }      `json:",omitempty"`
 	Error             *struct{ Code, Message string } `json:",omitempty"`
 }
 
-func (item *arkItem) public() {
-	item.ProjectName = "default"
+func (item *arkItem) public(project string) {
+	item.ProjectName = project
 	if item.URL != "" {
 		u, err := url.Parse(item.URL)
 		if err != nil || u.Scheme != "https" || u.User != nil || u.Fragment != "" || u.Port() != "" || !(strings.HasSuffix(u.Hostname(), ".volces.com") || strings.HasSuffix(u.Hostname(), ".volcengine.com")) {
 			item.URL = ""
 		}
+	}
+	if item.Moderation != nil && item.Moderation.Strategy != "Default" {
+		item.Moderation = nil
 	}
 	if item.Error != nil && (item.Error.Code != "" || item.Error.Message != "") {
 		item.Error.Code = "AssetProcessingFailed"
@@ -113,8 +136,10 @@ func (a arkLibrary) call(ctx context.Context, channel assetChannel, action strin
 		ResponseMetadata struct{ Error *struct{ Code string } }
 		Result           arkResult
 	}
+	input = maps.Clone(input)
 	target := arkEndpoint
-	if official {
+	direct := official && a.mode != "relay"
+	if direct {
 		input["ProjectName"] = a.project
 	} else {
 		delete(input, "ProjectName")
@@ -132,7 +157,7 @@ func (a arkLibrary) call(ctx context.Context, channel assetChannel, action strin
 	if err != nil {
 		return arkResult{}, err
 	}
-	if official {
+	if direct {
 		if err = signOfficial(req, body, a.ak, a.sk); err != nil {
 			return arkResult{}, err
 		}
@@ -175,9 +200,14 @@ func (a arkLibrary) handler(l library) gin.HandlerFunc {
 			arkFailure(c, problem(400, "InvalidParameter", "A JSON object is required"))
 			return
 		}
-		if p, ok := input["ProjectName"]; ok && p != "default" {
-			arkFailure(c, problem(400, "InvalidParameter", "The available project name is default"))
-			return
+		project := "default"
+		if v, present := input["ProjectName"]; present {
+			name, ok := v.(string)
+			if !ok || !projectName.MatchString(name) {
+				arkFailure(c, problem(400, "InvalidParameter", "Invalid ProjectName"))
+				return
+			}
+			project = name
 		}
 		ch, err := l.loadChannel(a.channelID)
 		if err != nil {
@@ -196,7 +226,7 @@ func (a arkLibrary) handler(l library) gin.HandlerFunc {
 			arkFailure(c, err)
 			return
 		}
-		result, err := a.dispatch(c, l, ch, action, input)
+		result, err := a.dispatch(c, l, ch, action, project, input)
 		if err != nil {
 			arkFailure(c, err)
 			return
@@ -213,11 +243,27 @@ func (a arkLibrary) resources(db *gorm.DB, owner int, ch assetChannel) *gorm.DB 
 	return q
 }
 
-func (a arkLibrary) dispatch(c *gin.Context, l library, ch assetChannel, action string, input map[string]any) (any, error) {
+// Native rows created before public projects were introduced belong to default.
+func inProject(name string) func(*gorm.DB) *gorm.DB {
+	return func(q *gorm.DB) *gorm.DB {
+		equal := "public_project = ?"
+		if q.Dialector.Name() == "mysql" {
+			// Match the case-sensitive comparison of the other supported
+			// databases even when the database uses a case-insensitive collation.
+			equal = "BINARY public_project = BINARY ?"
+		}
+		if name == "default" {
+			return q.Where("("+equal+" OR public_project IS NULL OR public_project = '')", name)
+		}
+		return q.Where(equal, name)
+	}
+}
+
+func (a arkLibrary) dispatch(c *gin.Context, l library, ch assetChannel, action, project string, input map[string]any) (any, error) {
 	db := l.db.WithContext(c.Request.Context())
 	owner := c.GetInt("id")
 	if strings.HasPrefix(action, "List") {
-		return a.list(c, db, owner, ch, action, input)
+		return a.list(c, db, owner, ch, action, project, input)
 	}
 	for k := range input {
 		allowed := " Id ProjectName "
@@ -247,7 +293,7 @@ func (a arkLibrary) dispatch(c *gin.Context, l library, ch assetChannel, action 
 		return nil, problem(400, "InvalidParameter", "Description is too long")
 	}
 	if strings.HasPrefix(action, "Create") {
-		row := resource{OwnerID: owner, ArkAccount: a.account(), Name: str("Name"), Description: str("Description"), Kind: "ark_group"}
+		row := resource{OwnerID: owner, PublicProject: project, ArkAccount: a.account(), Name: str("Name"), Description: str("Description"), Kind: "ark_group"}
 		if group {
 			if row.Name == "" || (str("GroupType") != "" && str("GroupType") != "AIGC") {
 				return nil, problem(400, "InvalidParameter", "A named AIGC group is required")
@@ -258,7 +304,7 @@ func (a arkLibrary) dispatch(c *gin.Context, l library, ch assetChannel, action 
 				return nil, problem(400, "InvalidParameter", "Provide a public HTTPS URL and Image, Video or Audio AssetType")
 			}
 			var parent resource
-			if err := a.resources(db, owner, ch).Where("kind = ? AND native_id = ?", "ark_group", str("GroupId")).Take(&parent).Error; err != nil {
+			if err := a.resources(db, owner, ch).Scopes(inProject(project)).Where("kind = ? AND native_id = ?", "ark_group", str("GroupId")).Take(&parent).Error; err != nil {
 				return nil, err
 			}
 			row.Kind = "ark_" + strings.ToLower(str("AssetType"))
@@ -306,9 +352,9 @@ func (a arkLibrary) dispatch(c *gin.Context, l library, ch assetChannel, action 
 		}
 		item, err := a.call(persist, ch, queryAction, map[string]any{"Id": row.UpstreamID}, true)
 		if err != nil {
-			return nil, problem(503, "AssetVerificationPending", "The official resource could not yet be verified. Retry with the same Idempotency-Key")
+			return nil, problem(503, "AssetVerificationPending", "The resource could not yet be verified")
 		}
-		if item.ID != row.UpstreamID || (item.ProjectName != "" && item.ProjectName != a.project) || (!group && (item.GroupID != str("GroupId") || item.AssetType != str("AssetType"))) || (group && item.GroupType != "AIGC") {
+		if item.ID != row.UpstreamID || (a.mode != "relay" && item.ProjectName != "" && item.ProjectName != a.project) || (!group && (item.GroupID != str("GroupId") || item.AssetType != str("AssetType"))) || (group && item.GroupType != "AIGC") {
 			return nil, invalidResponse()
 		}
 		updates := map[string]any{"native_id": row.UpstreamID, "status": strings.ToLower(item.Status)}
@@ -339,7 +385,7 @@ func (a arkLibrary) dispatch(c *gin.Context, l library, ch assetChannel, action 
 		return nil, gorm.ErrRecordNotFound
 	}
 	var row resource
-	if err := a.resources(db, owner, ch).Where("native_id = ?", id).Take(&row).Error; err != nil {
+	if err := a.resources(db, owner, ch).Scopes(inProject(project)).Where("native_id = ?", id).Take(&row).Error; err != nil {
 		return nil, err
 	}
 	result, err := a.call(c.Request.Context(), ch, action, input, a.mode == "direct" || strings.HasPrefix(action, "Get"))
@@ -348,12 +394,12 @@ func (a arkLibrary) dispatch(c *gin.Context, l library, ch assetChannel, action 
 	}
 	switch {
 	case strings.HasPrefix(action, "Get"):
-		if result.ID != id || (result.ProjectName != "" && result.ProjectName != a.project) {
+		if result.ID != id || (a.mode != "relay" && result.ProjectName != "" && result.ProjectName != a.project) {
 			return nil, invalidResponse()
 		}
 		if !group {
 			var parent resource
-			if err := a.resources(db, owner, ch).Where("id = ?", row.GroupID).Take(&parent).Error; err != nil {
+			if err := a.resources(db, owner, ch).Scopes(inProject(project)).Where("id = ?", row.GroupID).Take(&parent).Error; err != nil {
 				return nil, err
 			}
 			if parent.NativeID == nil || result.GroupID != *parent.NativeID || "ark_"+strings.ToLower(result.AssetType) != row.Kind {
@@ -367,7 +413,7 @@ func (a arkLibrary) dispatch(c *gin.Context, l library, ch assetChannel, action 
 				return nil, err
 			}
 		}
-		result.arkItem.public()
+		result.arkItem.public(project)
 		return result.arkItem, nil
 	case strings.HasPrefix(action, "Delete"):
 		err = db.Transaction(func(tx *gorm.DB) error {
@@ -392,7 +438,7 @@ func isNotFound(err error) bool { var p *assetError; return errors.As(err, &p) &
 // Scope the upstream listing before it counts or paginates. Passing an empty
 // group filter to Ark lists the entire project, so no matching groups must
 // always take the local empty-page path.
-func (a arkLibrary) list(c *gin.Context, db *gorm.DB, owner int, ch assetChannel, action string, input map[string]any) (any, error) {
+func (a arkLibrary) list(c *gin.Context, db *gorm.DB, owner int, ch assetChannel, action, project string, input map[string]any) (any, error) {
 	for field := range input {
 		if !slices.Contains([]string{"Filter", "ProjectName", "PageNumber", "PageSize", "MaxResults", "NextToken", "SortBy", "SortOrder"}, field) {
 			return nil, problem(400, "InvalidParameter", "Unsupported listing field")
@@ -412,6 +458,27 @@ func (a arkLibrary) list(c *gin.Context, db *gorm.DB, owner int, ch assetChannel
 		return nil, problem(400, "InvalidParameter", "Use AIGC for GroupType")
 	}
 	filter["GroupType"] = "AIGC"
+	if raw, present := filter["Statuses"]; present {
+		values, ok := raw.([]any)
+		if !ok {
+			return nil, problem(400, "InvalidParameter", "Invalid Statuses")
+		}
+		for _, v := range values {
+			if v != "Active" && v != "Processing" && v != "Failed" {
+				return nil, problem(400, "InvalidParameter", "Invalid asset status")
+			}
+		}
+	}
+	if raw, present := filter["Name"]; present {
+		if text, ok := raw.(string); !ok || len([]rune(text)) > 64 {
+			return nil, problem(400, "InvalidParameter", "Invalid asset name filter")
+		}
+	}
+	if raw, present := input["NextToken"]; present {
+		if text, ok := raw.(string); !ok || text == "" {
+			return nil, problem(400, "InvalidParameter", "Invalid NextToken")
+		}
+	}
 	page, hasPage := input["PageNumber"]
 	size, hasSize := input["PageSize"]
 	number := func(v any, max int) bool {
@@ -425,7 +492,7 @@ func (a arkLibrary) list(c *gin.Context, db *gorm.DB, owner int, ch assetChannel
 	} else if max, ok := input["MaxResults"]; ok && !number(max, 100) {
 		return nil, problem(400, "InvalidParameter", "Invalid MaxResults")
 	}
-	query := a.resources(db, owner, ch).Where("kind = ?", "ark_group")
+	query := a.resources(db, owner, ch).Scopes(inProject(project)).Where("kind = ?", "ark_group")
 	if raw, exists := filter["GroupIds"]; exists {
 		arr, ok := raw.([]any)
 		if !ok {
@@ -443,34 +510,46 @@ func (a arkLibrary) list(c *gin.Context, db *gorm.DB, owner int, ch assetChannel
 			query = query.Where("native_id IN ?", ids)
 		}
 	}
-	var ownedIDs []string
-	if err := query.Order("native_id").Pluck("native_id", &ownedIDs).Error; err != nil {
+	var groupRows []resource
+	if err := query.Select("id", "native_id").Order("native_id").Find(&groupRows).Error; err != nil {
 		return nil, err
+	}
+	ownedIDs := make([]string, 0, len(groupRows))
+	eligible := make(map[string]string, len(groupRows))
+	for _, group := range groupRows {
+		id := *group.NativeID
+		ownedIDs = append(ownedIDs, id)
+		eligible[id] = group.ID
 	}
 	out := gin.H{"Items": []arkItem{}}
 	if hasPage {
 		out["PageNumber"], out["PageSize"], out["TotalCount"] = page, size, 0
 	}
 	if len(ownedIDs) == 0 {
+		if _, hasCursor := input["NextToken"]; hasCursor {
+			return nil, problem(400, "InvalidParameter", "Invalid NextToken")
+		}
 		return out, nil
 	}
 	filter["GroupIds"] = ownedIDs
-	result, err := a.call(c.Request.Context(), ch, action, input, true)
+	var result arkResult
+	var err error
+	if a.mode == "relay" {
+		result, err = a.relayList(c.Request.Context(), db, owner, ch, action, project, input, eligible)
+	} else {
+		result, err = a.call(c.Request.Context(), ch, action, input, true)
+	}
 	if err != nil {
 		return nil, err
 	}
-	eligible := make(map[string]bool, len(ownedIDs))
-	for _, id := range ownedIDs {
-		eligible[id] = true
-	}
 	for i := range result.Items {
 		item := &result.Items[i]
-		if (groups && !eligible[item.ID]) || (!groups && (!validNative("ark_image", item.ID) || !eligible[item.GroupID])) || (item.ProjectName != "" && item.ProjectName != a.project) {
+		if (groups && eligible[item.ID] == "") || (!groups && (!validNative("ark_image", item.ID) || eligible[item.GroupID] == "")) || (a.mode != "relay" && item.ProjectName != "" && item.ProjectName != a.project) {
 			return nil, invalidResponse()
 		}
 		if !groups {
 			var row resource
-			if err := a.resources(db, owner, ch).Where("native_id = ? AND kind = ?", item.ID, "ark_"+strings.ToLower(item.AssetType)).Take(&row).Error; err != nil {
+			if err := a.resources(db, owner, ch).Scopes(inProject(project)).Where("native_id = ? AND kind = ? AND group_id = ?", item.ID, "ark_"+strings.ToLower(item.AssetType), eligible[item.GroupID]).Take(&row).Error; err != nil {
 				if errors.Is(err, gorm.ErrRecordNotFound) {
 					return nil, invalidResponse()
 				}
@@ -487,7 +566,7 @@ func (a arkLibrary) list(c *gin.Context, db *gorm.DB, owner int, ch assetChannel
 				}
 			}
 		}
-		item.public()
+		item.public(project)
 	}
 	if len(result.Items) > 0 {
 		out["Items"] = result.Items

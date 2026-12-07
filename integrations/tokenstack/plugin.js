@@ -10,8 +10,10 @@ const models = {
 };
 const statuses = { queued: "QUEUED", running: "IN_PROGRESS", succeeded: "SUCCESS", failed: "FAILURE", cancelled: "FAILURE", expired: "FAILURE" };
 const optionFields = ["ratio", "seed", "generate_audio", "watermark", "draft"];
+const arkOptions = [...optionFields, "return_last_frame", "output_format", "execution_expires_after",
+  "omni_reference_task_type", "priority", "safety_identifier", "service_tier", "tools"];
 const requestFields = ["model", "prompt", "seconds", "duration", "resolution", "image_urls", "n", ...optionFields];
-const arkFields = ["model", "content", "duration", "resolution", ...optionFields];
+const arkFields = ["model", "content", "duration", "resolution", ...arkOptions];
 const ratios = ["adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"];
 const cgtID = /^cgt-[0-9]{14}-[A-Za-z0-9]+$/;
 
@@ -28,7 +30,7 @@ export const meta = {
   apiVersion: 1,
   key: "seedance-metered",
   name: "Seedance Video",
-  version: "1.2.0",
+  version: "1.3.0",
   description: {
     en: "Seedance text and reference-image video with token billing",
     zh: "支持文生视频、参考图和按 token 计费的 Seedance 视频生成",
@@ -135,8 +137,8 @@ function inspectContent(content, spec) {
         }
         const isImage = type === "image_url";
         const allowed = isImage ? ["first_frame", "last_frame", "reference_image"] : ["reference_audio"];
-        if (part.role !== undefined && !allowed.includes(part.role)) throw new Error("Unsupported reference role");
-        roles.push(part.role || (isImage ? "image" : "reference_audio"));
+        if ((!isImage || part.role !== undefined) && !allowed.includes(part.role)) throw new Error("Unsupported reference role");
+        roles.push(part.role || "first_frame");
         media.push(part[type].url);
         if (isImage) imageCount++;
         else audioCount++;
@@ -172,7 +174,7 @@ function normalizeRequest(request, spec) {
   }
   const content = ark ? request.content : legacyContent(request, spec);
   const { media, draftID, hasFrames } = inspectContent(content, spec);
-  for (const name of ["generate_audio", "watermark", "draft"]) {
+  for (const name of ["generate_audio", "watermark", "draft", "return_last_frame"]) {
     if (request[name] !== undefined && typeof request[name] !== "boolean") throw new Error(name + " must be a boolean");
   }
   if (request.seed !== undefined && (!Number.isInteger(request.seed) || request.seed < -1 || request.seed > 2147483647)) {
@@ -180,12 +182,42 @@ function normalizeRequest(request, spec) {
   }
   if (request.ratio !== undefined && !ratios.includes(request.ratio)) throw new Error("Unsupported video ratio");
   const is25 = spec === models["seedance-2-5"];
+  if (request.output_format !== undefined && (!is25 || !["mp4", "mov"].includes(request.output_format))) {
+    throw new Error("output_format must be mp4 or mov on Seedance 2.5");
+  }
+  if (request.execution_expires_after !== undefined && (!Number.isInteger(request.execution_expires_after) ||
+      request.execution_expires_after < 3600 || request.execution_expires_after > 259200)) {
+    throw new Error("execution_expires_after must be an integer between 3600 and 259200 seconds");
+  }
+  if (request.priority !== undefined && (!Number.isInteger(request.priority) || request.priority < 0 || request.priority > 9)) {
+    throw new Error("priority must be an integer between 0 and 9");
+  }
+  if (request.safety_identifier !== undefined && (typeof request.safety_identifier !== "string" ||
+      !/^[\x20-\x7e]{1,64}$/.test(request.safety_identifier))) {
+    throw new Error("safety_identifier must be an ASCII string of up to 64 characters");
+  }
+  if (request.omni_reference_task_type !== undefined) {
+    if (!is25 || !["auto", "reference", "edit", "extend"].includes(request.omni_reference_task_type)) {
+      throw new Error("Unsupported omni_reference_task_type for this model");
+    }
+    if (["edit", "extend"].includes(request.omni_reference_task_type)) {
+      throw new Error("Video editing and extension require a reference video");
+    }
+  }
+  if (request.service_tier !== undefined && !["default", "flex"].includes(request.service_tier)) {
+    throw new Error("Unsupported service_tier");
+  }
+  if (request.tools !== undefined && (!Array.isArray(request.tools) || request.tools.length > 1 ||
+      !request.tools.every((tool) => onlyFields(tool, ["type"]) && tool.type === "web_search"))) {
+    throw new Error("The only supported tool is web_search");
+  }
   if (is25 && hasFrames && request.ratio !== undefined && request.ratio !== "adaptive") {
     throw new Error("Use adaptive ratio for first or last frames on this model");
   }
   if ((request.draft === true || draftID) && !is25) throw new Error("Draft generation requires Seedance 2.5");
-  if (draftID && !onlyFields(request, ["model", "content", "watermark", "resolution"])) {
-    throw new Error("A final video inherits the draft parameters; only resolution and watermark may be set");
+  if (draftID && !onlyFields(request, ["model", "content", "watermark", "resolution", "output_format",
+      "return_last_frame", "execution_expires_after"])) {
+    throw new Error("A final video inherits its generation parameters from the draft");
   }
   // Preserve OpenAI-video defaults. The native surface uses Ark defaults.
   const defaultResolution = draftID ? "1080p" : request.draft ? "480p" : ark ? "720p" : "480p";
@@ -230,7 +262,7 @@ export function buildSubmitRequest(ctx) {
   } else {
     body.duration = duration;
   }
-  for (const name of optionFields) {
+  for (const name of arkOptions) {
     if (request[name] !== undefined) body[name] = request[name];
   }
   return {
@@ -265,7 +297,9 @@ export function parseSubmitResponse(ctx, response) {
     throw new Error("The video service did not return a valid task ID");
   }
   const officialID = response.body?.volc_task_id || id;
-  return { taskId: id, taskData: cgtID.test(officialID) ? { volc_task_id: officialID } : {} };
+  const result = { taskId: id, taskData: cgtID.test(officialID) ? { volc_task_id: officialID } : {} };
+  if (ctx.requestBody?.safety_identifier) result.state = { safety_identifier: ctx.requestBody.safety_identifier };
+  return result;
 }
 
 export function buildQueryRequest(ctx) {
@@ -294,9 +328,9 @@ function resultVideoURL(data) {
 }
 
 export function listArtifacts(task) {
-  return task.status === "SUCCESS" && resultVideoURL(task.data)
-    ? [{ key: "video", type: "video", mimeType: "video/mp4" }]
-    : [];
+  if (task.status !== "SUCCESS" || !resultVideoURL(task.data)) return [];
+  const mimeType = task.data.output_format === "mov" ? "video/quicktime" : "video/mp4";
+  return [{ key: "video", type: "video", mimeType }];
 }
 
 export function buildContentRequest(ctx) {

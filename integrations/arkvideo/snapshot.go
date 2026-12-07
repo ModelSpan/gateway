@@ -3,6 +3,7 @@ package arkvideo
 import (
 	"errors"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -11,6 +12,8 @@ import (
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	videojs "github.com/QuantumNous/new-api/relay/channel/task/jsplugin"
 )
+
+var outputRatio = regexp.MustCompile(`^[1-9][0-9]{0,4}:[1-9][0-9]{0,4}$`)
 
 // Only typed Ark fields may leave this package. The stored receipt can also
 // contain intermediary identifiers, transport errors and wholesale prices.
@@ -31,13 +34,27 @@ func officialSnapshot(task *model.Task, id string) (map[string]any, error) {
 		Audio       *bool  `json:"generate_audio"`
 		Draft       *bool  `json:"draft"`
 		FPS         *int   `json:"framespersecond"`
-		Content     struct {
+		Expires     *int   `json:"execution_expires_after"`
+		Priority    *int   `json:"priority"`
+		Format      string `json:"output_format"`
+		Tier        string `json:"service_tier"`
+		SafetyID    string `json:"safety_identifier"`
+		Tools       []struct {
+			Type string `json:"type"`
+		} `json:"tools"`
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+		Content struct {
 			Video string `json:"video_url"`
 			Frame string `json:"last_frame_url"`
 		} `json:"content"`
 		Usage *struct {
 			Total      *int64 `json:"total_tokens"`
 			Completion *int64 `json:"completion_tokens"`
+			ToolUsage  *struct {
+				WebSearch *int64 `json:"web_search"`
+			} `json:"tool_usage"`
 		} `json:"usage"`
 	}
 	if len(task.Data) > 0 {
@@ -45,21 +62,16 @@ func officialSnapshot(task *model.Task, id string) (map[string]any, error) {
 			return nil, err
 		}
 	}
-	status := "queued"
-	switch task.Status {
-	case model.TaskStatusSuccess:
-		status = "succeeded"
-	case model.TaskStatusInProgress:
-		status = "running"
-	case model.TaskStatusFailure:
-		status = "failed"
-		if data.Status == "expired" || data.Status == "cancelled" {
-			status = data.Status
-		}
+	status := taskStatus(task.Status, data.Status, false)
+	name, receiptModel := OfficialModel(task.Properties.OriginModelName), OfficialModel(data.Model)
+	if name != "" && receiptModel != "" && name != receiptModel {
+		return nil, errors.New("official video receipt model does not match the requested model")
 	}
-	name := officialModel(task.Properties.OriginModelName)
 	if name == "" {
-		name = officialModel(data.Model)
+		name = receiptModel
+	}
+	if name == "" {
+		return nil, errors.New("official video model is unavailable")
 	}
 	out := map[string]any{"id": id, "model": name, "status": status}
 	created, updated := data.Created, data.Updated
@@ -88,7 +100,30 @@ func officialSnapshot(task *model.Task, id string) (map[string]any, error) {
 	if data.FPS != nil {
 		out["framespersecond"] = *data.FPS
 	}
-	if slices.Contains([]string{"adaptive", "16:9", "9:16", "4:3", "3:4", "1:1", "21:9"}, data.Ratio) {
+	if data.Expires != nil && *data.Expires >= 3600 && *data.Expires <= 259200 {
+		out["execution_expires_after"] = *data.Expires
+	}
+	if data.Priority != nil && *data.Priority >= 0 && *data.Priority <= 9 {
+		out["priority"] = *data.Priority
+	}
+	if data.Format == "mp4" || data.Format == "mov" {
+		out["output_format"] = data.Format
+	}
+	if data.Tier == "default" || data.Tier == "flex" {
+		out["service_tier"] = data.Tier
+	}
+	if len(data.Tools) == 1 && data.Tools[0].Type == "web_search" {
+		out["tools"] = []map[string]string{{"type": "web_search"}}
+	}
+	if data.SafetyID != "" {
+		var requested struct {
+			SafetyID string `json:"safety_identifier"`
+		}
+		if common.Unmarshal(task.PrivateData.PluginState, &requested) == nil && requested.SafetyID == data.SafetyID {
+			out["safety_identifier"] = data.SafetyID
+		}
+	}
+	if data.Ratio == "adaptive" || outputRatio.MatchString(data.Ratio) {
 		out["ratio"] = data.Ratio
 	}
 	data.Resolution = strings.ToLower(data.Resolution)
@@ -96,7 +131,15 @@ func officialSnapshot(task *model.Task, id string) (map[string]any, error) {
 		out["resolution"] = data.Resolution
 	}
 	if status == "failed" || status == "expired" {
-		out["error"] = map[string]string{"code": "GenerationFailed", "message": "Video generation did not complete."}
+		code := "GenerationFailed"
+		switch data.Error.Code {
+		case "InvalidParameter", "InvalidParameter.TaskTypeConstraint", "InvalidParameter.TaskTypeMismatch",
+			"InputTextSensitiveContentDetected", "InputImageSensitiveContentDetected",
+			"InputImageSensitiveContentDetected.PolicyViolation", "InputImageSensitiveContentDetected.PrivacyInformation",
+			"OutputVideoSensitiveContentDetected", "InternalServiceError":
+			code = data.Error.Code
+		}
+		out["error"] = map[string]string{"code": code, "message": "Video generation did not complete."}
 	}
 	if status != "succeeded" {
 		return out, nil
@@ -104,7 +147,11 @@ func officialSnapshot(task *model.Task, id string) (map[string]any, error) {
 	if !officialMedia(data.Content.Video) || data.Usage == nil || data.Usage.Total == nil || *data.Usage.Total < 1 || data.Usage.Completion == nil || *data.Usage.Completion < 0 || out["resolution"] == nil || data.Duration == nil || *data.Duration < 1 {
 		return nil, errors.New("official video receipt is incomplete")
 	}
-	out["usage"] = map[string]int64{"total_tokens": *data.Usage.Total, "completion_tokens": *data.Usage.Completion}
+	usage := map[string]any{"total_tokens": *data.Usage.Total, "completion_tokens": *data.Usage.Completion}
+	if tools := data.Usage.ToolUsage; tools != nil && tools.WebSearch != nil && *tools.WebSearch >= 0 {
+		usage["tool_usage"] = map[string]int64{"web_search": *tools.WebSearch}
+	}
+	out["usage"] = usage
 	content := map[string]string{"video_url": data.Content.Video}
 	if officialMedia(data.Content.Frame) {
 		content["last_frame_url"] = data.Content.Frame

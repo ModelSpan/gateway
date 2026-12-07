@@ -63,13 +63,40 @@ func TestSeedanceProtocol(t *testing.T) {
 		_, err = call("buildSubmitRequest", ctx)
 		require.Error(t, err, "endpoint IDs must apply only on the exact Ark origin")
 	})
+	t.Run("versioned Ark model IDs and optional fields survive the relay", func(t *testing.T) {
+		ctx := contextFor(object{"content": text, "resolution": "4k", "duration": 4, "return_last_frame": false,
+			"output_format": "mov", "execution_expires_after": 3600, "priority": 0, "safety_identifier": "client-a",
+			"service_tier": "default", "tools": []any{object{"type": "web_search"}}})
+		ctx["baseUrl"] = "https://example.invalid"
+		ctx["model"] = "doubao-seedance-2-5-260628"
+		v, err := call("buildSubmitRequest", ctx)
+		require.NoError(t, err)
+		body := v["body"].(object)
+		assert.Equal(t, ctx["model"], body["model"])
+		for k, expected := range ctx["requestBody"].(object) {
+			assert.JSONEq(t, jsonText(t, expected), jsonText(t, body[k]), k)
+		}
+		v, err = call("extractUsage", ctx)
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"resolution":"4k","tokens":785700}`, jsonText(t, v))
+		v, err = call("parseSubmitResponse", ctx, object{"body": object{"id": "provider-job"}})
+		require.NoError(t, err)
+		assert.Equal(t, object{"safety_identifier": "client-a"}, v["state"])
+		ctx["model"] = "doubao-seedance-2-0-260128"
+		ctx["requestBody"] = object{"content": text, "duration": -1, "return_last_frame": true}
+		v, err = call("buildSubmitRequest", ctx)
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"model":"doubao-seedance-2-0-260128","content":[{"type":"text","text":"A bird"}],
+			"resolution":"720p","duration":-1,"return_last_frame":true}`, jsonText(t, v["body"]))
+	})
 	t.Run("draft creation and owner-resolved final", func(t *testing.T) {
 		v, err := call("buildSubmitRequest", contextFor(object{"content": text, "draft": true, "duration": 4}))
 		require.NoError(t, err)
 		assert.Equal(t, "480p", v["body"].(object)["resolution"])
 		localID := "task_local"
 		realID := "cgt-20261203120000-abcde"
-		body := object{"content": []any{object{"type": "draft_task", "draft_task": object{"id": localID}}}, "watermark": false}
+		body := object{"content": []any{object{"type": "draft_task", "draft_task": object{"id": localID}}},
+			"watermark": false, "output_format": "mov", "return_last_frame": true, "execution_expires_after": 3600}
 		intent, err := plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "decodeRequest"},
 			object{"model": model, "body": object{"kind": "json", "value": body}})
 		require.NoError(t, err)
@@ -82,7 +109,8 @@ func TestSeedanceProtocol(t *testing.T) {
 		v, err = call("buildSubmitRequest", ctx)
 		require.NoError(t, err)
 		assert.JSONEq(t, `{"model":"doubao-seedance-2-5-260628","content":[
-			{"type":"draft_task","draft_task":{"id":"cgt-20261203120000-abcde"}}],"resolution":"1080p","watermark":false}`,
+			{"type":"draft_task","draft_task":{"id":"cgt-20261203120000-abcde"}}],"resolution":"1080p","watermark":false,
+			"output_format":"mov","return_last_frame":true,"execution_expires_after":3600}`,
 			jsonText(t, v["body"]))
 		v, err = call("extractUsage", ctx)
 		require.NoError(t, err)
@@ -98,6 +126,9 @@ func TestSeedanceProtocol(t *testing.T) {
 			{"ratio": "square"}, {"seed": 2147483648}, {"seed": nil}, {"duration": -2},
 			{"duration": 1.5}, {"seconds": 4}, {"image_urls": []string{"https://example.org/image.png"}},
 			{"callback_url": "https://example.org/callback"}, {"seed": -2},
+			{"return_last_frame": "false"}, {"execution_expires_after": 3599}, {"execution_expires_after": 259201},
+			{"priority": 10}, {"priority": false}, {"safety_identifier": "value\nother"}, {"output_format": "avi"},
+			{"service_tier": "other"}, {"tools": []any{object{"type": "other"}}}, {"omni_reference_task_type": "edit"},
 		} {
 			extra["content"] = text
 			_, err := call("extractUsage", contextFor(extra))

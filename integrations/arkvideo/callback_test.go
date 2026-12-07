@@ -77,3 +77,36 @@ func TestPublicCallbackDestinations(t *testing.T) {
 	require.NoError(t, validateCallbackURL("https://notify.example.org/video?id=ab"))
 	require.ErrorIs(t, callbackClient.CheckRedirect(nil, nil), http.ErrUseLastResponse)
 }
+
+func TestOfficialSnapshotIncludesOnlyPublicReceiptFields(t *testing.T) {
+	task := &model.Task{Status: model.TaskStatusSuccess, Properties: model.Properties{OriginModelName: "seedance-2-5"},
+		PrivateData: model.TaskPrivateData{PluginState: []byte(`{"safety_identifier":"client-a"}`)}}
+	task.Data = []byte(`{"model":"doubao-seedance-2-5-260628","status":"succeeded","resolution":"4k","duration":5,"ratio":"7:5",
+		"service_tier":"default","output_format":"mov","execution_expires_after":3600,"priority":0,"safety_identifier":"client-a",
+		"tools":[{"type":"web_search","private":"not public"}],"usage":{"total_tokens":123,"completion_tokens":123,
+		"tool_usage":{"web_search":0,"private":"not public"}},"content":{"video_url":"https://ark-acg-cn-beijing.tos-cn-beijing.volces.com/a.mov",
+		"last_frame_url":"https://ark-acg-cn-beijing.tos-cn-beijing.volces.com/frame.jpg"},"billing":{"cost":12}}`)
+	const id = "cgt-20261207102411-sample"
+	out, err := officialSnapshot(task, id)
+	require.NoError(t, err)
+	data, err := common.Marshal(out)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"id":"cgt-20261207102411-sample","model":"doubao-seedance-2-5-260628","status":"succeeded","created_at":0,
+		"updated_at":0,"resolution":"4k","duration":5,"ratio":"7:5","service_tier":"default","output_format":"mov",
+		"execution_expires_after":3600,"priority":0,"safety_identifier":"client-a","tools":[{"type":"web_search"}],
+		"usage":{"total_tokens":123,"completion_tokens":123,"tool_usage":{"web_search":0}},
+		"content":{"video_url":"https://ark-acg-cn-beijing.tos-cn-beijing.volces.com/a.mov",
+		"last_frame_url":"https://ark-acg-cn-beijing.tos-cn-beijing.volces.com/frame.jpg"}}`, string(data))
+	task.PrivateData.PluginState = nil
+	out, err = officialSnapshot(task, id)
+	require.NoError(t, err)
+	assert.NotContains(t, out, "safety_identifier")
+	task.Properties.OriginModelName = "seedance-2-0"
+	_, err = officialSnapshot(task, id)
+	require.Error(t, err)
+	task.Status = model.TaskStatusFailure
+	task.Data = []byte(`{"error":{"code":"InputTextSensitiveContentDetected","message":"non-public service and reference"}}`)
+	out, err = officialSnapshot(task, id)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"code": "InputTextSensitiveContentDetected", "message": "Video generation did not complete."}, out["error"])
+}

@@ -34,6 +34,8 @@ type order struct {
 	PayloadHash      string  `gorm:"size:64;not null"`
 	AutoKey          string  `gorm:"size:40"`
 	PendingHash      *string `gorm:"size:64;uniqueIndex"`
+	HiddenAt         *time.Time
+	CancelAcceptedAt *time.Time
 	FailureStatus    int
 	CallbackURL      string `gorm:"type:text"`
 	CallbackFormat   string `gorm:"size:20"`
@@ -134,7 +136,8 @@ func syncOrder(db *gorm.DB, o *order) (*model.Task, error) {
 	return &task, nil
 }
 
-func modelAlias(name string) string {
+// ModelAlias resolves a public Ark model ID to the name used for channel routing and billing.
+func ModelAlias(name string) string {
 	switch name {
 	case "doubao-seedance-2-0-260128", "seedance-2-0":
 		return "seedance-2-0"
@@ -144,8 +147,9 @@ func modelAlias(name string) string {
 	return ""
 }
 
-func officialModel(name string) string {
-	switch modelAlias(name) {
+// OfficialModel returns the versioned Ark model ID for either supported spelling.
+func OfficialModel(name string) string {
+	switch ModelAlias(name) {
 	case "seedance-2-0":
 		return "doubao-seedance-2-0-260128"
 	case "seedance-2-5":

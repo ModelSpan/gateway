@@ -15,6 +15,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/integrations/arkvideo"
 	"github.com/QuantumNous/new-api/integrations/videobilling"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
@@ -169,7 +170,9 @@ func allowedChannelGroup(c *gin.Context, channel assetChannel, requestedModel st
 			if requestedModel != "" && requestedModel != modelName {
 				continue
 			}
-			if (!limited || middleware.TokenModelLimitAllows(allowed, modelName)) && model.IsChannelEnabledForGroupModel(candidate, modelName, channel.id) {
+			official := arkvideo.OfficialModel(modelName)
+			allowsOfficial := channel.pluginKey == tokenStackPlugin && official != "" && middleware.TokenModelLimitAllows(allowed, official)
+			if (!limited || allowsOfficial || middleware.TokenModelLimitAllows(allowed, modelName)) && model.IsChannelEnabledForGroupModel(candidate, modelName, channel.id) {
 				return candidate, true
 			}
 		}

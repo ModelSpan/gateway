@@ -95,7 +95,13 @@ func list(c *gin.Context) {
 		tasks = tasks.Where("created_at < ?", end)
 	}
 	if modelName != "" {
-		tasks = tasks.Where(jsonText("properties", "$.origin_model_name", "->>'origin_model_name'")+" = ?", modelName)
+		source := jsonText("properties", "$.origin_model_name", "->>'origin_model_name'")
+		if alias := arkvideo.ModelAlias(modelName); alias != "" && alias != modelName {
+			path := jsonText("private_data", "$.execution.request_path", "#>>'{execution,request_path}'")
+			tasks = tasks.Where("("+source+" = ? OR ("+source+" = ? AND "+path+" = ?))", modelName, alias, arkvideo.Path)
+		} else {
+			tasks = tasks.Where(source+" = ?", modelName)
+		}
 	}
 	var total int64
 	var rows []model.Task
@@ -219,6 +225,9 @@ func taskUsage(task model.Task, record postedUsage) usage {
 	}
 	if x := task.PrivateData.Execution; x != nil && x.RequestPath == arkvideo.Path {
 		item.TaskID = arkvideo.OfficialTaskID(&task)
+		if id := arkvideo.OfficialModel(item.Model); id != "" {
+			item.Model = id
+		}
 	}
 	switch task.Status {
 	case model.TaskStatusSuccess:

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/integrations/arkvideo"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/gin-gonic/gin"
@@ -84,12 +85,17 @@ func TestVideoBilling(t *testing.T) {
 		{"task_OtherKey", "/v1/videos", "video-mini", 22, 125000, 700, model.TaskStatusSuccess, billing},
 		{"task_Image", "/v1/images/generations", "video-mini", 21, 125000, 800, model.TaskStatusSuccess, billing},
 		{"task_Queued", "/v1/videos", "video-fast", 21, 50000, 900, model.TaskStatusQueued, billing},
+		{"task_ArkNative", arkvideo.Path, "seedance-2-0", 21, 50000, 910, model.TaskStatusSuccess, billing},
+		{"task_ArkLegacy", "/v1/videos", "seedance-2-0", 21, 50000, 920, model.TaskStatusSuccess, billing},
 	} {
 		task := model.Task{
 			TaskID: fixture.id, UserId: 11, CreatedAt: fixture.created, Status: fixture.status, Quota: fixture.quota, ChannelId: 990,
 			Properties: model.Properties{OriginModelName: fixture.name, UpstreamModelName: "private-model"},
 			PrivateData: model.TaskPrivateData{TokenId: fixture.token, UpstreamTaskID: "private-task",
 				Execution: &model.TaskExecutionSnapshot{RequestPath: fixture.path}, BillingContext: fixture.billing},
+		}
+		if fixture.path == arkvideo.Path {
+			task.Data = []byte(`{"volc_task_id":"cgt-20261207163706-abcde"}`)
 		}
 		require.NoError(t, db.Create(&task).Error)
 	}
@@ -157,6 +163,14 @@ func TestVideoBilling(t *testing.T) {
 	request("?model=video-mini&start_time=100&end_time=400&page_size=2&page=3", "billingOwner", http.StatusOK, &page)
 	assert.NotNil(t, page.Items)
 	assert.Empty(t, page.Items)
+	request("?model=doubao-seedance-2-0-260128", "billingOwner", http.StatusOK, &page)
+	require.Len(t, page.Items, 1)
+	assert.Equal(t, "cgt-20261207163706-abcde", page.Items[0].TaskID)
+	assert.Equal(t, "doubao-seedance-2-0-260128", page.Items[0].Model)
+	request("?model=seedance-2-0", "billingOwner", http.StatusOK, &page)
+	require.Len(t, page.Items, 2)
+	assert.Equal(t, "seedance-2-0", page.Items[0].Model)
+	assert.Equal(t, "task_ArkLegacy", page.Items[0].TaskID)
 
 	request("/task_NoSnapshot", "billingOwner", http.StatusOK, &result)
 	require.NotNil(t, result.ChargedQuota)

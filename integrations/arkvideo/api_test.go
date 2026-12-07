@@ -187,6 +187,82 @@ func TestInterruptedArkWaitKeepsReservation(t *testing.T) {
 	assert.Equal(t, o.TaskID, replay.TaskID)
 }
 
+func TestArkSDKReplayWithoutExtraHeaders(t *testing.T) {
+	db := arkTestDB(t, sqlite.Open("file:"+uuid.NewString()+"?mode=memory&cache=shared"))
+	previous := model.DB
+	model.DB = db
+	t.Cleanup(func() { model.DB = previous })
+
+	const name = "doubao-seedance-2-5-260628"
+	const id = "cgt-20261207080000-qd01"
+	const payload = `{"model":"` + name + `","content":[{"type":"text","text":"Rain"}]}`
+	limits := map[string]bool{name: true}
+	engine := gin.New()
+	engine.Use(func(c *gin.Context) {
+		defer common.CleanupBodyStorage(c)
+		c.Set("id", 35)
+		common.SetContextKey(c, constant.ContextKeyTokenModelLimitEnabled, true)
+		common.SetContextKey(c, constant.ContextKeyTokenModelLimit, limits)
+		c.Next()
+	})
+	firstCtx, disconnect := context.WithCancel(context.Background())
+	t.Cleanup(disconnect)
+	submits := 0
+	var task model.Task
+	engine.POST(Path, Envelope(), Submit(), func(c *gin.Context) {
+		submits++
+		projected, _ := common.GetContextKeyType[map[string]bool](c, constant.ContextKeyTokenModelLimit)
+		assert.True(t, projected["seedance-2-5"])
+		assert.False(t, projected["seedance-2-0"])
+		var body map[string]any
+		require.NoError(t, common.UnmarshalBodyReusable(c, &body))
+		assert.Len(t, body, 2)
+		local := common.GetContextKeyString(c, constant.ContextKeyReservedTaskID)
+		task = model.Task{TaskID: local, UserId: 35, Platform: pluginKey, Status: model.TaskStatusSubmitted,
+			Properties: model.Properties{OriginModelName: "seedance-2-5"}}
+		if submits == 1 {
+			require.NoError(t, db.Create(&task).Error)
+			disconnect() // The connection closed before Ark assigned its ID.
+		} else {
+			task.SetData(map[string]string{"volc_task_id": "cgt-20261207080000-qd02"})
+			require.NoError(t, db.Create(&task).Error)
+		}
+		c.JSON(200, gin.H{"id": local})
+	})
+	engine.GET(Path+"/:task_id", Envelope(), Query)
+	call := func(ctx context.Context, method, path, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		engine.ServeHTTP(w, r)
+		return w
+	}
+	const sdkOptions = `,"safety_identifier":null,"callback_url":null,"return_last_frame":null,"service_tier":null,"execution_expires_after":null,"priority":null,"generate_audio":null,"draft":null,"camera_fixed":null,"watermark":null,"seed":null,"resolution":null,"ratio":null,"duration":null,"frames":null,"tools":null,"output_format":null,"omni_reference_task_type":null}`
+	first := call(firstCtx, "POST", Path, strings.TrimSuffix(payload, "}")+sdkOptions)
+	assert.Equal(t, 503, first.Code)
+	assert.Empty(t, first.Header().Get("Idempotency-Key"))
+	assert.NotContains(t, first.Body.String(), "Idempotency")
+	assert.NotContains(t, first.Body.String(), "TaskIdPending")
+	require.Equal(t, 1, submits)
+	task.SetData(map[string]string{"volc_task_id": id})
+	require.NoError(t, db.Save(&task).Error)
+
+	second := call(context.Background(), "POST", Path, payload)
+	require.Equal(t, 200, second.Code, second.Body.String())
+	assert.JSONEq(t, `{"id":"`+id+`"}`, second.Body.String())
+	assert.Empty(t, second.Header().Get("Idempotency-Key"))
+	require.Equal(t, 1, submits)
+	assert.Equal(t, 200, call(context.Background(), "GET", Path+"/"+id, "").Code)
+	assert.Equal(t, 403, call(context.Background(), "POST", Path, strings.Replace(payload, name, "doubao-seedance-2-0-260128", 1)).Code)
+	assert.Equal(t, map[string]bool{name: true}, limits)
+
+	// A deliberately repeated job after a successful create is a new order.
+	third := call(context.Background(), "POST", Path, payload)
+	assert.Equal(t, 200, third.Code, third.Body.String())
+	assert.JSONEq(t, `{"id":"cgt-20261207080000-qd02"}`, third.Body.String())
+	assert.Equal(t, 2, submits)
+}
+
 func TestOpenAICallbackKeepsPublicTaskFormat(t *testing.T) {
 	db := arkTestDB(t, sqlite.Open("file:"+uuid.NewString()+"?mode=memory&cache=shared"))
 	previousDB, previousRegistry := model.DB, jsplugin.DefaultRegistry
