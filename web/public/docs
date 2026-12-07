@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="ModelSpan Seedance 视频 API 接口手册，涵盖鉴权、模型参数、提交任务、查询结果、下载、额度和错误排查。">
+  <meta name="description" content="ModelSpan Seedance 视频 API 接口手册，包含火山方舟原生协议和 New API 默认视频接口的模型、请求参数、任务查询、素材与账单。">
   <link rel="canonical" href="https://tk12.karsop.cn/docs">
   <link rel="icon" type="image/x-icon" sizes="16x16 32x32 48x48 64x64" href="/favicon.ico?v=modelspan-1">
   <title>Seedance 视频生成 API · ModelSpan</title>
@@ -39,6 +39,8 @@
     .toc { align-self: start; position: sticky; top: 24px; max-height: calc(100vh - 48px); overflow-y: auto; border-left: 1px solid var(--line); }
     .toc a { display: block; padding: 6px 14px; color: var(--muted); font-size: .88rem; text-decoration: none; }
     .toc a:hover { color: var(--accent); text-decoration: underline; }
+    .toc .sub { padding-left: 24px; font-size: .8rem; }
+    .toc .download { margin-top: 12px; color: var(--accent); }
     h1, h2, h3 { margin: 0; line-height: 1.25; }
     h1 { font-size: clamp(2rem, 5vw, 3.15rem); letter-spacing: -.045em; }
     h2 { font-size: 1.38rem; }
@@ -55,6 +57,9 @@
     figure { margin: 14px 0; border-radius: 9px; overflow: hidden; color: var(--code-ink); background: var(--code-bg); }
     figcaption { padding: 7px 14px; border-bottom: 1px solid #45625e; font-size: .8rem; }
     pre { margin: 0; padding: 13px 14px; overflow-x: auto; font-size: .84rem; line-height: 1.55; }
+    .bookmark { display: block; }
+    main { min-width: 0; }
+    main p code, main li code { overflow-wrap: anywhere; }
     .table-scroll { overflow-x: auto; }
     table { width: 100%; border-collapse: collapse; margin-block: 6px 10px; font-size: .9rem; }
     th, td { padding: 8px 12px 8px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
@@ -70,6 +75,8 @@
       .layout { display: block; }
       .toc { position: static; max-height: none; display: flex; flex-wrap: wrap; gap: 6px 14px; margin-bottom: 22px; border: 0; }
       .toc a { padding: 2px 0; }
+      .toc .sub { display: none; }
+      .toc .download { margin-top: 0; }
       dl { column-gap: 10px; }
     }
   </style>
@@ -83,647 +90,616 @@
   </header>
   <div class="layout">
     <nav class="toc" aria-label="本页目录">
-      <a href="#quickstart">快速开始</a>
-      <a href="#native-models">官方模型 ID</a>
-      <a href="#ark">原生视频参数</a>
-      <a href="#native-tasks">查询、回调与任务管理</a>
-      <a href="#native-assets">方舟素材 OpenAPI</a>
-      <a href="#usage">查询额度与计费</a>
-      <a href="#legacy">兼容旧版接口</a>
+      <a href="#modelspan-seedance-视频-api">接入协议</a>
+      <a href="#鉴权与模型">鉴权与模型</a>
+      <a href="#火山方舟原生协议">火山方舟原生协议</a>
+      <a class="sub" href="#创建任务">创建任务</a>
+      <a class="sub" href="#查询任务与下载原片">查询任务与下载原片</a>
+      <a href="#new-api-默认视频接口">New API 默认视频接口</a>
+      <a class="sub" href="#创建视频任务">创建视频任务</a>
+      <a class="sub" href="#查询任务与下载成片">查询任务与下载成片</a>
+      <a href="#modelspan-参考图素材库">ModelSpan 参考图素材库</a>
+      <a href="#额度与视频账单">额度与视频账单</a>
+      <a class="download" href="/seedance-api.md" download="ModelSpan-Seedance-API.md">下载 Markdown</a>
     </nav>
     <main>
-      <h1>Seedance 视频生成 API</h1>
-      <p class="intro">通过火山方舟官方 SDK 向 ModelSpan 提交 Seedance 视频任务，用任务号查询进度并获取火山原片。</p>
-      <div class="base">
-        <small>API 域名</small>
-        <code>https://tk12.karsop.cn</code>
-      </div>
-
-      <section id="quickstart" aria-labelledby="quickstart-title">
-        <h2 id="quickstart-title">快速开始</h2>
-<p>视频 SDK 的 Base URL 为 <code>https://tk12.karsop.cn/api/v3</code>。已使用方舟 SDK 的应用保留原来的请求路径、模型 ID、轮询和回调逻辑，更新 Base URL 和凭证即可。<a href="https://tk12.karsop.cn/keys">在控制台创建 API Key</a></p>
-<div class="table-scroll"><table>
+<span class="bookmark" id="quickstart" aria-hidden="true"></span>
+<span class="bookmark" id="quickstart-title" aria-hidden="true"></span>
+<h1 id="modelspan-seedance-视频-api">ModelSpan Seedance 视频 API</h1>
+<p>已有火山方舟 SDK 的应用，将 Base URL 改为 <code>https://tk12.karsop.cn/api/v3</code>，并使用 ModelSpan API Key。使用 New API 的应用可直接调用 <code>/v1/videos</code>。两种接口均返回火山原片的签名地址。请在创建任务的接口下查询结果。</p>
+<div class="table-scroll" tabindex="0"><table>
 <thead>
 <tr>
-<th>用途</th>
-<th>地址</th>
-<th>鉴权</th>
+<th scope="col">接入协议</th>
+<th scope="col">创建任务</th>
+<th scope="col">返回的任务号</th>
+<th scope="col">完成状态</th>
+<th scope="col">成片地址</th>
 </tr>
 </thead>
 <tbody><tr>
-<td>视频任务、查询模型</td>
-<td><code>https://tk12.karsop.cn/api/v3</code></td>
-<td><code>Authorization: Bearer &lt;ModelSpan API Key&gt;</code></td>
+<td><a href="#%E7%81%AB%E5%B1%B1%E6%96%B9%E8%88%9F%E5%8E%9F%E7%94%9F%E5%8D%8F%E8%AE%AE">火山方舟原生协议</a></td>
+<td><code>POST /api/v3/contents/generations/tasks</code></td>
+<td><code>cgt-…</code></td>
+<td><code>succeeded</code></td>
+<td><code>content.video_url</code></td>
 </tr>
 <tr>
-<td>方舟素材 OpenAPI（暂未开放）</td>
-<td><code>https://tk12.karsop.cn/</code></td>
-<td>火山 V4 签名，地域 <code>cn-beijing</code>，服务 <code>ark</code></td>
+<td><a href="#new-api-%E9%BB%98%E8%AE%A4%E8%A7%86%E9%A2%91%E6%8E%A5%E5%8F%A3">New API 默认视频接口</a></td>
+<td><code>POST /v1/videos</code></td>
+<td><code>task_…</code></td>
+<td><code>completed</code></td>
+<td><code>video_url</code></td>
+</tr>
+</tbody></table>
+</div>
+<section>
+<span class="bookmark" id="auth" aria-hidden="true"></span>
+<span class="bookmark" id="auth-title" aria-hidden="true"></span>
+<span class="bookmark" id="conventions" aria-hidden="true"></span>
+<span class="bookmark" id="conventions-title" aria-hidden="true"></span>
+<span class="bookmark" id="native-models" aria-hidden="true"></span>
+<span class="bookmark" id="native-models-title" aria-hidden="true"></span>
+<span class="bookmark" id="models" aria-hidden="true"></span>
+<span class="bookmark" id="models-title" aria-hidden="true"></span>
+<h2 id="鉴权与模型">鉴权与模型</h2>
+<p>在<a href="https://tk12.karsop.cn/keys">控制台的 API Key 页面</a>创建密钥。所有示例使用 Bearer 鉴权，创建请求使用 JSON。先在终端设置下列变量。命令行示例需要 curl 和 jq。</p>
+<figure><pre><code class="language-bash">export MODELSPAN_ORIGIN=&quot;https://tk12.karsop.cn&quot;
+export MODELSPAN_API_KEY=&quot;替换为你的完整 API Key&quot;
+export REFERENCE_IMAGE_URL=&quot;https://cdn.translate.alibaba.com/r/wanx-demo-1.png&quot;
+</code></pre></figure>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">模型</th>
+<th scope="col">方舟原生协议的模型 ID</th>
+<th scope="col">New API 默认接口的模型 ID</th>
+<th scope="col">输出分辨率</th>
+<th scope="col">指定时长</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Seedance 2.0 标准版</td>
+<td><code>doubao-seedance-2-0-260128</code></td>
+<td><code>seedance-2-0</code></td>
+<td><code>480p</code>、<code>720p</code>、<code>1080p</code></td>
+<td>4–15 秒</td>
 </tr>
 <tr>
-<td>查询账户额度和账单</td>
-<td><code>https://tk12.karsop.cn</code></td>
-<td>ModelSpan API Key</td>
+<td>Seedance 2.5 标准版</td>
+<td><code>doubao-seedance-2-5-260628</code></td>
+<td><code>seedance-2-5</code></td>
+<td><code>480p</code>、<code>720p</code>、<code>1080p</code>、<code>4k</code></td>
+<td>4–30 秒</td>
 </tr>
-</tbody></table></div>
-<p>已有火山 Python SDK 可直接使用；首次安装可运行 <code>python -m pip install &#39;volcengine-python-sdk[ark]&#39;</code>。把 API Key 设为环境变量 <code>MODELSPAN_API_KEY</code> 后运行下例。创建请求会等到火山签发任务号才返回，生成进度通过任务号查询。</p>
+</tbody></table>
+</div>
+<p>4K 请求使用小写 <code>&quot;4k&quot;</code>。方舟原生协议另支持 <code>duration: -1</code>，由模型选择时长。2.0-fast、2.0-mini、2.5-flash 和参考视频输入尚未开放。</p>
+</section>
+<section>
+<span class="bookmark" id="ark" aria-hidden="true"></span>
+<span class="bookmark" id="ark-title" aria-hidden="true"></span>
+<h2 id="火山方舟原生协议">火山方舟原生协议</h2>
+<p>方舟 SDK 的 <code>base_url</code> 为 <code>https://tk12.karsop.cn/api/v3</code>，<code>api_key</code> 填 ModelSpan API Key。</p>
+<h3 id="模型">模型</h3>
+<p><code>GET /api/v3/models</code> 返回当前密钥可调用的模型。请求中的 <code>model</code> 使用返回的完整 <code>data[].id</code>。</p>
+<figure><pre><code class="language-bash">curl --fail-with-body -sS &quot;$MODELSPAN_ORIGIN/api/v3/models&quot; \
+  -H &quot;Authorization: Bearer $MODELSPAN_API_KEY&quot; | jq -r &#39;.data[].id&#39;
+</code></pre></figure>
+<span class="bookmark" id="python" aria-hidden="true"></span>
+<span class="bookmark" id="python-title" aria-hidden="true"></span>
+<h3 id="创建任务">创建任务</h3>
+<p><code>POST /api/v3/contents/generations/tasks</code></p>
+<p>安装 SDK 后，下面的 Python 示例会提交一笔 480p、4 秒的参考图任务。</p>
+<figure><pre><code class="language-bash">python -m pip install &#39;volcengine-python-sdk[ark]&#39;
+</code></pre></figure>
 <figure><pre><code class="language-python">import os
-import time
+
 from volcenginesdkarkruntime import Ark
 
-client = Ark(base_url=&quot;https://tk12.karsop.cn/api/v3&quot;, api_key=os.environ[&quot;MODELSPAN_API_KEY&quot;])
+client = Ark(
+    base_url=os.environ[&quot;MODELSPAN_ORIGIN&quot;].rstrip(&quot;/&quot;) + &quot;/api/v3&quot;,
+    api_key=os.environ[&quot;MODELSPAN_API_KEY&quot;],
+)
 tasks = client.content_generation.tasks
 job = tasks.create(
     model=&quot;doubao-seedance-2-0-260128&quot;,
-    content=[{&quot;type&quot;: &quot;text&quot;, &quot;text&quot;: &quot;一片银杏叶从树梢缓缓飘落，背景是蓝天&quot;}],
+    content=[
+        {&quot;type&quot;: &quot;text&quot;, &quot;text&quot;: &quot;保留插画主体和构图，镜头缓慢向前移动。&quot;},
+        {
+            &quot;type&quot;: &quot;image_url&quot;,
+            &quot;image_url&quot;: {&quot;url&quot;: os.environ[&quot;REFERENCE_IMAGE_URL&quot;]},
+            &quot;role&quot;: &quot;reference_image&quot;,
+        },
+    ],
     resolution=&quot;480p&quot;,
     duration=4,
+    ratio=&quot;9:16&quot;,
+    seed=17,
+    generate_audio=False,
+    watermark=True,
 )
-print(job.id, flush=True)
+print(job.id)
+</code></pre></figure>
+<p>HTTP 200 时返回方舟任务号。后续查询和对账均使用这个 <code>id</code>。</p>
+<figure><pre><code class="language-json">{&quot;id&quot;: &quot;cgt-&lt;任务号&gt;&quot;}
+</code></pre></figure>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">请求字段</th>
+<th scope="col">类型</th>
+<th scope="col">说明</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>model</code></td>
+<td>string，必填</td>
+<td>模型 ID。</td>
+</tr>
+<tr>
+<td><code>content</code></td>
+<td>array，必填</td>
+<td>文本、图像或音频内容。纯文本生成只需一个 <code>{&quot;type&quot;:&quot;text&quot;,&quot;text&quot;:&quot;…&quot;}</code> 元素，提示词最长 4,000 个字符。</td>
+</tr>
+<tr>
+<td><code>resolution</code>、<code>duration</code></td>
+<td>string、integer</td>
+<td>普通任务默认 <code>720p</code>。省略时长时，2.0 默认为 5 秒，2.5 自动选择时长。</td>
+</tr>
+<tr>
+<td><code>ratio</code></td>
+<td>string</td>
+<td><code>adaptive</code>、<code>21:9</code>、<code>16:9</code>、<code>4:3</code>、<code>1:1</code>、<code>3:4</code>、<code>9:16</code>。</td>
+</tr>
+<tr>
+<td><code>seed</code></td>
+<td>integer</td>
+<td>随机种子，取值 −1 至 2147483647。</td>
+</tr>
+<tr>
+<td><code>generate_audio</code>、<code>watermark</code></td>
+<td>boolean</td>
+<td>分别控制生成音轨和添加画面水印。</td>
+</tr>
+<tr>
+<td><code>callback_url</code></td>
+<td>string</td>
+<td>接收任务状态通知的公网 HTTPS 地址。</td>
+</tr>
+<tr>
+<td><code>return_last_frame</code></td>
+<td>boolean</td>
+<td>传 <code>true</code> 时，完成后可从 <code>content.last_frame_url</code> 取得末帧图片。</td>
+</tr>
+<tr>
+<td><code>draft</code>、<code>output_format</code></td>
+<td>boolean、string</td>
+<td>2.5 支持 480p 样片。2.5 的输出格式可选 <code>mp4</code> 或 <code>mov</code>。</td>
+</tr>
+<tr>
+<td><code>execution_expires_after</code>、<code>priority</code></td>
+<td>integer</td>
+<td>分别为任务执行时限（3600–259200 秒）和优先级（0–9）。</td>
+</tr>
+<tr>
+<td><code>service_tier</code></td>
+<td>string</td>
+<td><code>default</code> 或 <code>flex</code>。</td>
+</tr>
+<tr>
+<td><code>safety_identifier</code>、<code>tools</code></td>
+<td>string、array</td>
+<td>安全标识限 1–64 个可打印 ASCII 字符。工具支持 <code>[{&quot;type&quot;:&quot;web_search&quot;}]</code>。</td>
+</tr>
+</tbody></table>
+</div>
+<p><strong>参考图与首尾帧</strong>　<code>reference_image</code> 用作画面参考。要指定起始画面，将图片元素的 <code>role</code> 设为 <code>first_frame</code>。要同时指定结束画面，再传一张 <code>last_frame</code>。首尾帧模式允许一张首帧或一对首尾帧。2.5 在此模式下使用 <code>ratio: &quot;adaptive&quot;</code>，也可省略 <code>ratio</code>。</p>
+<p><strong>参考音频</strong>　使用 <code>{&quot;type&quot;:&quot;audio_url&quot;,&quot;audio_url&quot;:{&quot;url&quot;:&quot;…&quot;},&quot;role&quot;:&quot;reference_audio&quot;}</code>。2.0 每单最多 9 张图和 3 段音频，使用音频时需同时提供参考图。2.5 最多 30 张图和 10 段音频，图像或音频参考可指定 <code>omni_reference_task_type: &quot;reference&quot;</code>。</p>
+<p><strong>2.5 样片</strong>　创建时传 <code>draft: true</code>，样片分辨率为 <code>480p</code>。样片成功后，使用相同模型再次创建任务，<code>content</code> 只传 <code>[{&quot;type&quot;:&quot;draft_task&quot;,&quot;draft_task&quot;:{&quot;id&quot;:&quot;cgt-&lt;样片任务号&gt;&quot;}}]</code>。正式片继承样片生成参数，输出 <code>1080p</code>。</p>
+<span class="bookmark" id="native-tasks" aria-hidden="true"></span>
+<span class="bookmark" id="native-tasks-title" aria-hidden="true"></span>
+<h3 id="查询任务与下载原片">查询任务与下载原片</h3>
+<p><code>GET /api/v3/contents/generations/tasks/{id}</code></p>
+<p>以下代码接在创建示例之后。创建成功后轮询同一个任务号，出现 <code>succeeded</code> 时读取原片地址。</p>
+<figure><pre><code class="language-python">import time
+
 deadline = time.monotonic() + 1800
 while time.monotonic() &lt; deadline:
     result = tasks.get(task_id=job.id)
     if result.status == &quot;succeeded&quot;:
-        print(result.content.video_url, result.resolution, result.duration, result.usage.total_tokens)
+        print(result.content.video_url)
+        print(result.resolution, result.duration, result.usage.total_tokens)
         break
     if result.status in {&quot;failed&quot;, &quot;expired&quot;, &quot;cancelled&quot;}:
-        raise RuntimeError(f&quot;{job.id} {result.status} {result.error}&quot;)
+        raise RuntimeError(f&quot;{job.id}: {result.status} {result.error}&quot;)
     time.sleep(10)
 else:
-    raise TimeoutError(f&quot;请保存任务号并继续查询 {job.id}&quot;)
+    raise TimeoutError(f&quot;稍后用任务号 {job.id} 继续查询&quot;)
 </code></pre></figure>
-      </section>
-
-      <section id="native-models" aria-labelledby="native-models-title">
-        <h2 id="native-models-title">官方模型 ID</h2>
-<p>调用 <code>GET /api/v3/models</code>，把当前密钥返回的 <code>data[].id</code> 原样填入 <code>model</code>。查询和回调沿用相同的版本化 ID。</p>
-<div class="table-scroll"><table>
-<thead>
-<tr>
-<th>模型 ID</th>
-<th>输出分辨率</th>
-<th>视频时长</th>
-</tr>
-</thead>
-<tbody><tr>
-<td><code>doubao-seedance-2-0-260128</code></td>
-<td>480p、720p、1080p</td>
-<td>4–15 秒，或 <code>-1</code> 自动选择</td>
-</tr>
-<tr>
-<td><code>doubao-seedance-2-5-260628</code></td>
-<td>480p、720p、1080p、4k</td>
-<td>4–30 秒，或 <code>-1</code> 自动选择</td>
-</tr>
-</tbody></table></div>
-<figure><pre><code class="language-bash">export MODELSPAN_ORIGIN=&quot;https://tk12.karsop.cn&quot;
-curl --fail-with-body -sS &quot;$MODELSPAN_ORIGIN/api/v3/models&quot; \
-  -H &quot;Authorization: Bearer $MODELSPAN_API_KEY&quot;
-</code></pre></figure>
-<p>目前开放以上两个标准版。2.0-fast、2.0-mini 和 2.5-flash 尚未开放。</p>
-      </section>
-
-      <section id="ark" aria-labelledby="ark-title">
-        <h2 id="ark-title">原生视频参数</h2>
-<p>使用 <code>POST /api/v3/contents/generations/tasks</code> 发送 UTF-8 JSON。一次生成一个视频。</p>
-<figure><pre><code class="language-bash">curl --fail-with-body -sS &quot;$MODELSPAN_ORIGIN/api/v3/contents/generations/tasks&quot; \
-  -H &quot;Authorization: Bearer $MODELSPAN_API_KEY&quot; \
-  -H &quot;Content-Type: application/json&quot; \
-  -d &#39;{&quot;model&quot;:&quot;doubao-seedance-2-5-260628&quot;,&quot;content&quot;:[{&quot;type&quot;:&quot;text&quot;,&quot;text&quot;:&quot;海面上的云影缓慢移动&quot;}],&quot;resolution&quot;:&quot;4k&quot;,&quot;duration&quot;:4,&quot;ratio&quot;:&quot;16:9&quot;,&quot;seed&quot;:17,&quot;generate_audio&quot;:false,&quot;watermark&quot;:true}&#39;
-</code></pre></figure>
-<p>创建成功的响应结构为 <code>{&quot;id&quot;:&quot;cgt-…&quot;}</code>。保存返回的完整 ID。若连接中断且未收到 ID，可用原参数重试等待中的请求。若怀疑前一单已经创建，先查任务列表，避免重复下单。</p>
-<div class="table-scroll"><table>
-<thead>
-<tr>
-<th>字段</th>
-<th>用法</th>
-</tr>
-</thead>
-<tbody><tr>
-<td><code>content</code></td>
-<td>文本用 <code>{&quot;type&quot;:&quot;text&quot;,&quot;text&quot;:&quot;…&quot;}</code>。参考图用 <code>{&quot;type&quot;:&quot;image_url&quot;,&quot;image_url&quot;:{&quot;url&quot;:&quot;…&quot;},&quot;role&quot;:&quot;reference_image&quot;}</code>；首帧、尾帧分别用 <code>first_frame</code>、<code>last_frame</code>。图片和音频可用公网 HTTPS 地址或已启用的本账号素材。2.0 最多 9 张图片、3 段音频，音频需搭配图像；2.5 最多 30 张图片、10 段音频。当前视频生成支持文字、图片和音频输入。</td>
-</tr>
-<tr>
-<td><code>resolution</code>、<code>duration</code></td>
-<td>常规任务默认 720p。2.0 默认 5 秒；2.5 默认 <code>-1</code>。4K 使用小写 <code>&quot;4k&quot;</code>。</td>
-</tr>
-<tr>
-<td><code>ratio</code>、<code>seed</code></td>
-<td>比例可选 <code>adaptive</code>、<code>21:9</code>、<code>16:9</code>、<code>4:3</code>、<code>1:1</code>、<code>3:4</code>、<code>9:16</code>。2.5 的首帧或首尾帧任务使用 <code>adaptive</code>。种子范围为 −1 至 2147483647。</td>
-</tr>
-<tr>
-<td><code>generate_audio</code>、<code>watermark</code></td>
-<td>布尔值，可显式传 <code>false</code> 控制音轨或画面水印。</td>
-</tr>
-<tr>
-<td><code>callback_url</code></td>
-<td>公网 HTTPS 地址。任务状态变化时收到 POST，正文与同一任务的 GET 回包一致。接收端按任务号和状态去重，处理后返回 2xx。</td>
-</tr>
-<tr>
-<td><code>draft</code></td>
-<td>2.5 标准版可传 <code>true</code> 创建 480p 样片。样片成功后，用同一模型提交 <code>&quot;content&quot;:[{&quot;type&quot;:&quot;draft_task&quot;,&quot;draft_task&quot;:{&quot;id&quot;:&quot;样片的完整 cgt 任务号&quot;}}]</code> 生成 1080p 正式片。</td>
-</tr>
-<tr>
-<td><code>return_last_frame</code>、<code>output_format</code></td>
-<td>传 <code>return_last_frame: true</code> 可在成功回包中取 <code>content.last_frame_url</code>。2.5 支持 <code>mp4</code>、<code>mov</code>。</td>
-</tr>
-<tr>
-<td>其他选项</td>
-<td><code>execution_expires_after</code> 设置任务执行期限，范围 3600–259200 秒；<code>priority</code> 为 0–9。也支持 <code>safety_identifier</code>、<code>service_tier</code>、<code>tools</code>（<code>web_search</code>）。2.5 图像或音频参考任务可使用 <code>omni_reference_task_type: &quot;reference&quot;</code>。</td>
-</tr>
-</tbody></table></div>
-      </section>
-
-      <section id="native-tasks" aria-labelledby="native-tasks-title">
-        <h2 id="native-tasks-title">查询、回调与任务管理</h2>
-<div class="table-scroll"><table>
-<thead>
-<tr>
-<th>方法和路径</th>
-<th>用途与结果</th>
-</tr>
-</thead>
-<tbody><tr>
-<td><code>GET /api/v3/contents/generations/tasks/{id}</code></td>
-<td>查询单个 <code>cgt-…</code> 任务。成功时从 <code>content.video_url</code> 取完整火山原片签名链接，从 <code>usage.total_tokens</code>、<code>usage.completion_tokens</code>、<code>resolution</code>、<code>duration</code> 取实际用量与生成规格。直接下载签名链接时无需附加 API Key。</td>
-</tr>
-<tr>
-<td><code>GET /api/v3/contents/generations/tasks</code></td>
-<td>获取 <code>items</code> 和 <code>total</code>。支持 <code>page_num</code>、<code>page_size</code> 以及 <code>filter.status</code>、<code>filter.model</code>、<code>filter.service_tier</code>、可重复的 <code>filter.task_ids</code>。</td>
-</tr>
-<tr>
-<td><code>DELETE /api/v3/contents/generations/tasks/{id}</code></td>
-<td>排队中可申请取消；正在生成时返回冲突。已结束的任务可删除查询记录。删除记录后不能再凭该 ID 查询任务。</td>
-</tr>
-</tbody></table></div>
-<p>任务状态为 <code>queued</code>、<code>running</code>、<code>succeeded</code>、<code>failed</code>、<code>expired</code> 或 <code>cancelled</code>。HTTP 200 表示查询成功；收到 <code>succeeded</code> 后再取视频。签名 URL 有有效期，请及时保存文件。HTTP 请求失败时读取 <code>error.code</code> 和 <code>error.message</code>；任务已经创建、随后生成失败时，从任务查询结果的 <code>error</code> 获取原因。</p>
-<p>下面节选自一笔 2.0、480p、4 秒任务的查询回包。视频 URL 的对象路径及签名已用占位符替换；实际下载时请保留回包里的完整路径与查询字符串。</p>
+<p>以下为一笔 Seedance 2.0 参考图任务的成功响应节选。任务号和签名地址已脱敏。</p>
 <figure><pre><code class="language-json">{
-  &quot;id&quot;: &quot;cgt-20261207163706-xsajk&quot;,
+  &quot;id&quot;: &quot;cgt-&lt;任务号&gt;&quot;,
   &quot;model&quot;: &quot;doubao-seedance-2-0-260128&quot;,
   &quot;status&quot;: &quot;succeeded&quot;,
   &quot;content&quot;: {
-    &quot;video_url&quot;: &quot;https://ark-acg-cn-beijing.tos-cn-beijing.volces.com/OBJECT_KEY?SIGNED_QUERY&quot;
+    &quot;video_url&quot;: &quot;https://ark-acg-cn-beijing.tos-cn-beijing.volces.com/&lt;对象路径&gt;?&lt;签名参数&gt;&quot;
   },
   &quot;resolution&quot;: &quot;480p&quot;,
   &quot;duration&quot;: 4,
   &quot;ratio&quot;: &quot;9:16&quot;,
-  &quot;seed&quot;: 17,
-  &quot;generate_audio&quot;: false,
-  &quot;usage&quot;: {
-    &quot;completion_tokens&quot;: 40594,
-    &quot;total_tokens&quot;: 40594
-  }
+  &quot;usage&quot;: {&quot;completion_tokens&quot;: 40594, &quot;total_tokens&quot;: 40594}
 }
 </code></pre></figure>
-
-<figure><pre><code class="language-python"># 沿用快速开始中的 client 与 job
-tasks = client.content_generation.tasks
-page = tasks.list(page_num=1, page_size=20, status=&quot;succeeded&quot;, model=&quot;doubao-seedance-2-0-260128&quot;)
-for item in page.items:
-    print(item.id, item.status)
-# 需要取消或删除时，显式调用 tasks.delete(task_id=job.id)
-</code></pre></figure>
-      </section>
-
-      <section id="native-assets" aria-labelledby="native-assets-title">
-        <h2 id="native-assets-title">方舟素材 OpenAPI</h2>
-<p class="note"><strong>暂未开放。</strong>下方示例供开放后使用。现在可以直接把公网 HTTPS 图片地址传入视频请求的 <code>content</code>。需要保存参考图时，可使用现有的 <a href="#assets">ModelSpan 素材库</a>。</p>
-<p>使用官方 OpenAPI 客户端，把 Endpoint 配成 <code>tk12.karsop.cn</code>。原始 HTTP 请求为 <code>POST /?Action=操作名&amp;Version=2024-01-01</code>，正文为 JSON。使用 ModelSpan 发放的 AK/SK 做 V4 签名，服务名为 <code>ark</code>，地域为 <code>cn-beijing</code>。可用同一视频 API Key 调用 <code>POST /v1/seedance/assets/credentials</code> 领取该 Key 对应的 <code>AccessKeyId</code> 和 <code>SecretAccessKey</code>。</p>
-<figure><pre><code class="language-bash">curl --fail-with-body -sS -X POST &quot;$MODELSPAN_ORIGIN/v1/seedance/assets/credentials&quot; \
-  -H &quot;Authorization: Bearer $MODELSPAN_API_KEY&quot;
-</code></pre></figure>
-<p>下面的示例使用火山官方通用 SDK 签名。将领取的 AK/SK 保存到 <code>MODELSPAN_ASSET_AK</code> 和 <code>MODELSPAN_ASSET_SK</code>，将参考图的公网 HTTPS 地址填入 <code>REFERENCE_IMAGE_URL</code>。项目名可省略，默认值为 <code>default</code>；指定项目时，建组、注册、查询和列表沿用同一个 <code>ProjectName</code>。</p>
-<figure><pre><code class="language-python">import os
-import time
-from volcenginesdkcore import ApiClient, Configuration
-from volcenginesdkcore.universal import UniversalApi, UniversalInfo
-from volcenginesdkarkruntime import Ark
-
-config = Configuration()
-config.host = &quot;tk12.karsop.cn&quot;
-config.region = &quot;cn-beijing&quot;
-config.ak = os.environ[&quot;MODELSPAN_ASSET_AK&quot;]
-config.sk = os.environ[&quot;MODELSPAN_ASSET_SK&quot;]
-assets = UniversalApi(ApiClient(config))
-
-def call(action, **body):
-    info = UniversalInfo(method=&quot;POST&quot;, service=&quot;ark&quot;, version=&quot;2024-01-01&quot;,
-                         action=action, content_type=&quot;application/json&quot;)
-    return assets.do_call(info, dict(ProjectName=&quot;default&quot;, **body))
-
-group = call(&quot;CreateAssetGroup&quot;, Name=&quot;角色参考&quot;, GroupType=&quot;AIGC&quot;)
-asset = call(&quot;CreateAsset&quot;, GroupId=group[&quot;Id&quot;], AssetType=&quot;Image&quot;,
-             Name=&quot;角色正面&quot;, URL=os.environ[&quot;REFERENCE_IMAGE_URL&quot;])
-asset_id = asset[&quot;Id&quot;]
-for _ in range(120):
-    state = call(&quot;GetAsset&quot;, Id=asset_id)[&quot;Status&quot;]
-    if state == &quot;Active&quot;:
-        break
-    if state == &quot;Failed&quot;:
-        raise RuntimeError(f&quot;素材处理失败 {asset_id}&quot;)
-    time.sleep(5)
-else:
-    raise TimeoutError(f&quot;请保存素材 ID 并继续查询 {asset_id}&quot;)
-
-client = Ark(base_url=&quot;https://tk12.karsop.cn/api/v3&quot;, api_key=os.environ[&quot;MODELSPAN_API_KEY&quot;])
-job = client.content_generation.tasks.create(
-    model=&quot;doubao-seedance-2-0-260128&quot;,
-    content=[{&quot;type&quot;: &quot;text&quot;, &quot;text&quot;: &quot;参考图中的主体面向镜头轻轻转动&quot;},
-             {&quot;type&quot;: &quot;image_url&quot;, &quot;image_url&quot;: {&quot;url&quot;: &quot;asset://&quot; + asset_id},
-              &quot;role&quot;: &quot;reference_image&quot;}],
-    resolution=&quot;480p&quot;, duration=4,
-)
-print(job.id)
-</code></pre></figure>
-<p>HTTP 响应使用 <code>ResponseMetadata</code> 和 <code>Result</code>。上述 SDK 自动解出 <code>Result</code>；原始 JSON 中的素材组号位于 <code>Result.Id</code>（<code>group-…</code>），素材号位于 <code>Result.Id</code>（<code>asset-…</code>）。HTTP 错误详情位于 <code>ResponseMetadata.Error</code>。</p>
-<div class="table-scroll"><table>
+<p><code>queued</code> 表示排队中，<code>running</code> 表示正在生成。<code>failed</code>、<code>expired</code>、<code>cancelled</code> 均为终态，任务失败时可读 <code>error</code>。成功时，<code>content.video_url</code> 指向火山签名原片。对完整签名地址发起 GET，可在链接过期前下载文件。下载请求无需 API Key。</p>
+<h3 id="列表取消与回调">列表、取消与回调</h3>
+<div class="table-scroll" tabindex="0"><table>
 <thead>
 <tr>
-<th>资源</th>
-<th>Action</th>
+<th scope="col">操作</th>
+<th scope="col">调用方式</th>
+<th scope="col">结果</th>
 </tr>
 </thead>
 <tbody><tr>
-<td>素材组</td>
-<td><code>CreateAssetGroup</code>、<code>GetAssetGroup</code>、<code>ListAssetGroups</code>、<code>UpdateAssetGroup</code>、<code>DeleteAssetGroup</code></td>
+<td>列出任务</td>
+<td><code>GET /api/v3/contents/generations/tasks</code></td>
+<td>返回 <code>items</code>、<code>total</code>。查询最近 7 天创建的方舟任务。默认 <code>page_num=1</code>、<code>page_size=20</code>，每页最多 500 条。</td>
 </tr>
 <tr>
-<td>素材</td>
-<td><code>CreateAsset</code>、<code>GetAsset</code>、<code>ListAssets</code>、<code>UpdateAsset</code>、<code>DeleteAsset</code></td>
+<td>筛选列表</td>
+<td>在列表请求中传 <code>filter.model</code>、<code>filter.status</code>、<code>filter.service_tier</code> 或 <code>filter.task_ids</code></td>
+<td>多个任务号可重复传 <code>filter.task_ids</code>。</td>
 </tr>
-</tbody></table></div>
-      </section>
-
-      <section id="usage" aria-labelledby="usage-title">
-        <h2 id="usage-title">查询额度与计费</h2>
-        <p><code>GET /api/usage/token/</code> 使用同一 Bearer 密钥，查询密钥额度、模型限制和有效期。</p>
-        <figure>
-          <figcaption>请求 · 查询当前密钥用量</figcaption>
-          <pre><code>curl --fail-with-body -sS "$MODELSPAN_ORIGIN/api/usage/token/" \
-  -H "Authorization: Bearer $MODELSPAN_API_KEY"</code></pre>
-        </figure>
-        <figure>
-          <figcaption>HTTP 200 · 响应节选</figcaption>
-          <pre><code>{
-  "code": true,
-  "message": "ok",
-  "data": {
-    "object": "token_usage",
-    "total_granted": 1000000,
-    "total_used": 200000,
-    "total_available": 800000,
-    "unlimited_quota": false,
-    "model_limits_enabled": false,
-    "expires_at": 0
-  }
-}</code></pre>
-        </figure>
-        <dl>
-          <dt>额度字段</dt><dd><code>total_granted</code>、<code>total_used</code>、<code>total_available</code> 分别是密钥的总额度、已用额度、剩余额度，单位为平台额度。</dd>
-          <dt>无限额度</dt><dd><code>unlimited_quota</code> 表示该密钥本身是否设置额度上限。账户额度和模型权限仍然影响调用。</dd>
-          <dt>有效期</dt><dd><code>expires_at</code> 为 Unix 秒。<code>0</code> 表示密钥未设置过期时间。</dd>
-          <dt>账户额度</dt><dd>密钥打开「允许查询用户额度」后，响应会额外包含 <code>data.user_quota</code>。</dd>
-        </dl>
-        <h3 id="video-billing">视频任务账单</h3>
-        <p><code>GET /v1/billing/usage</code> 查询提交密钥名下的视频任务账单。<code>GET /v1/billing/usage/{task_id}</code> 查询单笔账单，使用创建视频时返回的 <code>id</code>。即使属于同一账户，也要用提交任务的那把密钥查询。查询本身不扣额度。</p>
-        <figure>
-          <figcaption>请求 · 视频账单列表和单笔明细</figcaption>
-          <pre><code>curl --fail-with-body -sS --get "$MODELSPAN_ORIGIN/v1/billing/usage" \
-  -H "Authorization: Bearer $MODELSPAN_API_KEY" \
-  --data-urlencode 'model=doubao-seedance-2-0-260128' \
-  --data-urlencode 'page=1' \
-  --data-urlencode 'page_size=20'
-
-curl --fail-with-body -sS "$MODELSPAN_ORIGIN/v1/billing/usage/$VIDEO_ID" \
-  -H "Authorization: Bearer $MODELSPAN_API_KEY"</code></pre>
-        </figure>
-        <p>列表返回 <code>data.items</code>、<code>data.page</code>、<code>data.page_size</code> 和 <code>data.total</code>，按任务创建时间倒序排列。<code>page</code> 从 1 开始。<code>page_size</code> 默认 20，范围 1–100。可按模型 ID 精确筛选，也可用 Unix 秒设置 <code>start_time</code>（含）和 <code>end_time</code>（不含）。</p>
-        <figure>
-          <figcaption>HTTP 200 · 单笔账单结构示例</figcaption>
-          <pre><code>{
-  "data": {
-    "task_id": "cgt-20261207163706-xsajk",
-    "model": "doubao-seedance-2-0-260128",
-    "task_status": "completed",
-    "billing_status": "settled",
-    "created_at": 1796265600,
-    "completed_at": 1796265645,
-    "currency": "USD"
-  }
-}</code></pre>
-        </figure>
-        <dl>
-          <dt>账单金额</dt><dd><code>precharged</code> 是提交时计入的金额，<code>charged</code> 是结算后的净扣费，<code>refunded</code> 是已退回的金额。<code>*_quota</code> 为整数平台额度。<code>*_usd</code> 为十进制字符串，按该任务保存的换算比例返回。记录不足的金额为 <code>null</code>。<code>0</code> 表示已确认金额为零。</dd>
-          <dt>账单状态</dt><dd><code>pending</code> 等待结算，<code>settled</code> 已结算，<code>refunded</code> 已全额退款，<code>refund_pending</code> 表示失败任务的退款尚未确认，<code>unknown</code> 表示当前记录不足以核实账单。</dd>
-          <dt>查询错误</dt><dd>筛选参数不合法时返回 HTTP 400。任务不存在或不属于这把密钥时，单笔查询统一返回 HTTP 404。</dd>
-        </dl>
-        <p>提交前可在<a href="/pricing">模型广场</a>查看当前价格。也可在<a href="/usage-logs">使用日志</a>查看账户的用量和扣费。</p>
-      </section>
-
-      <section id="legacy" aria-labelledby="legacy-title">
-        <h2 id="legacy-title">兼容旧版接口</h2>
-        <p>已接入 OpenAI 兼容格式的应用，可继续使用 <code>/v1/videos</code>、原有短模型 ID 和原有素材 UUID。通过这个接口提交的历史订单，仍用创建时返回的 ID 调用 <code>GET /v1/videos/{id}</code> 查询。方舟接口的任务列表只包含通过方舟接口创建的订单。</p>
-        <details><summary>查看 /v1 接口文档和旧版示例</summary>
-      <section id="auth" aria-labelledby="auth-title">
-        <h2 id="auth-title">鉴权与接入地址</h2>
-        <p>接口使用 HTTPS。将控制台中以 <code>sk-</code> 开头的完整 API 密钥放在 <code>Authorization: Bearer</code> 请求头。服务端集成时，通过环境变量或密钥管理服务读取它。</p>
-        <figure>
-          <figcaption>终端 · 配置网关地址与密钥</figcaption>
-          <pre><code>export MODELSPAN_ORIGIN="https://tk12.karsop.cn"
-export MODELSPAN_API_KEY="sk-替换为你的完整密钥"</code></pre>
-        </figure>
-        <p>本文的 URL 是域名加完整路径。若 OpenAI 兼容客户端在内部补上 <code>/videos</code> 等路径，给它的 Base URL 填 <code>https://tk12.karsop.cn/v1</code>。额度查询位于 <code>/api</code> 下，请求时使用其完整地址。</p>
-      </section>
-
-      <section id="conventions" aria-labelledby="conventions-title">
-        <h2 id="conventions-title">通用约定</h2>
-        <div class="table-scroll" tabindex="0" aria-label="接口与响应约定">
-          <table>
-            <thead><tr><th scope="col">接口</th><th scope="col">成功响应</th></tr></thead>
-            <tbody>
-              <tr><td><a href="#models"><code>GET /v1/models</code></a></td><td>HTTP 200，模型列表在 <code>data</code> 数组。</td></tr>
-              <tr><td><a href="#submit"><code>POST /v1/videos</code></a></td><td>HTTP 200，顶层返回视频任务对象。创建请求使用 UTF-8 JSON。</td></tr>
-              <tr><td><a href="#result"><code>GET /v1/videos/{id}</code></a></td><td>HTTP 200，顶层返回任务对象。通过 <code>status</code> 判断生成结果。</td></tr>
-              <tr><td><a href="#download"><code>GET /v1/videos/{id}/content</code></a></td><td>HTTP 200 或 206，响应体为视频字节。<code>HEAD</code> 可检查响应头。</td></tr>
-              <tr><td><a href="#usage"><code>GET /api/usage/token/</code></a></td><td>HTTP 200 且 <code>code: true</code>，额度信息在 <code>data</code> 对象。</td></tr>
-              <tr><td><a href="#video-billing"><code>GET /v1/billing/usage</code><br><code>GET /v1/billing/usage/{task_id}</code></a></td><td>HTTP 200，账单列表在 <code>data.items</code>，单笔明细在 <code>data</code>。</td></tr>
-            </tbody>
-          </table>
-        </div>
-        <p><code>created_at</code>、<code>completed_at</code> 和额度接口的 <code>expires_at</code> 使用 Unix 秒。任务 ID 是不透明字符串，请原样保存和传回。</p>
-      </section>
-
-      <section id="models" aria-labelledby="models-title">
-        <h2 id="models-title">查询模型</h2>
-        <p><code>GET /v1/models</code> 列出当前密钥能访问的模型，提交任务时将 <code>data[].id</code> 原样填入 <code>model</code>。</p>
-        <figure>
-          <figcaption>请求 · 查询可调用的模型</figcaption>
-          <pre><code>curl --fail-with-body -sS "$MODELSPAN_ORIGIN/v1/models" \
-  -H "Authorization: Bearer $MODELSPAN_API_KEY"</code></pre>
-        </figure>
-        <figure>
-          <figcaption>HTTP 200 · 响应节选</figcaption>
-          <pre><code>{
-  "object": "list",
-  "success": true,
-  "data": [
-    { "id": "seedance-2-5", "object": "model" },
-    { "id": "seedance-2-0", "object": "model" }
-  ]
-}</code></pre>
-        </figure>
-        <div class="table-scroll" tabindex="0" aria-label="Seedance 模型支持的时长和分辨率">
-          <table>
-            <thead><tr><th scope="col">模型 ID</th><th scope="col">时长</th><th scope="col">默认时长</th><th scope="col">可选分辨率</th></tr></thead>
-            <tbody>
-              <tr><td><code>seedance-2-5</code></td><td>4–30 秒</td><td>5 秒</td><td>480p、720p、1080p、4k</td></tr>
-              <tr><td><code>seedance-2-0</code></td><td>4–15 秒</td><td>4 秒</td><td>480p、720p、1080p</td></tr>
-            </tbody>
-          </table>
-        </div>
-        <p class="note">目前提供 2.0 和 2.5 标准版，2.0-fast、2.0-mini、2.5-flash 尚未开放。提交前用 <code>GET /v1/models</code> 确认当前密钥可以访问所选模型。生成 4K 视频请使用 <code>seedance-2-5</code> 并设置 <code>"resolution": "4k"</code>。</p>
-      </section>
-
-      <section id="submit" aria-labelledby="submit-title">
-        <h2 id="submit-title">提交视频任务</h2>
-        <p>向 <code>POST /v1/videos</code> 发送 JSON，并设置 <code>Content-Type: application/json</code>。每次生成一个视频，两个模型均支持参考图。</p>
-        <div class="table-scroll" tabindex="0" aria-label="提交任务的请求参数">
-          <table>
-            <thead><tr><th scope="col">字段</th><th scope="col">类型</th><th scope="col">必填</th><th scope="col">规则</th></tr></thead>
-            <tbody>
-              <tr><td><code>model</code></td><td>string</td><td>是</td><td><a href="#models">模型列表</a>返回的 ID。</td></tr>
-              <tr><td><code>prompt</code></td><td>string</td><td>是</td><td>非空提示词。可写主体、动作、环境和镜头运动。</td></tr>
-              <tr><td><code>seconds</code></td><td>integer</td><td>否</td><td>视频秒数，范围和默认值见模型表。</td></tr>
-              <tr><td><code>duration</code></td><td>integer</td><td>否</td><td><code>seconds</code> 的兼容字段。若两者都传，值须相等。</td></tr>
-              <tr><td><code>resolution</code></td><td>string</td><td>否</td><td>默认 <code>480p</code>，可选值见模型表。</td></tr>
-              <tr><td><code>n</code></td><td>integer</td><td>否</td><td>每次生成 1 个视频，传值时使用 <code>1</code>。</td></tr>
-              <tr><td><code>image_urls</code></td><td>array of strings</td><td>否</td><td>公开 HTTPS 图片地址或素材库的 <code>asset://</code> 地址。数量上限见<a href="#assets">参考图和素材库</a>。</td></tr>
-              <tr><td><code>ratio</code> / <code>seed</code></td><td>string / integer</td><td>否</td><td>画幅比例与随机种子，取值见<a href="#ark">原生视频参数</a>。</td></tr>
-              <tr><td><code>generate_audio</code> / <code>watermark</code></td><td>boolean</td><td>否</td><td>控制生成音轨和画面水印，可显式传入 false。</td></tr>
-              <tr><td><code>callback_url</code></td><td>string</td><td>否</td><td>公网 HTTPS 回调地址。回调使用当前接口的任务 ID 和查询格式。</td></tr>
-              <tr><td><code>draft</code></td><td>boolean</td><td>否</td><td>2.5 标准版支持 480p 样片。需要用方舟任务号把样片转成正式片时，从<a href="#ark">原生视频参数</a>提交。</td></tr>
-            </tbody>
-          </table>
-        </div>
-        <figure>
-          <figcaption>请求 · 生成 4 秒、4K 视频</figcaption>
-          <pre><code>curl --fail-with-body -sS "$MODELSPAN_ORIGIN/v1/videos" \
-  -H "Authorization: Bearer $MODELSPAN_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "seedance-2-5",
-    "prompt": "雨后的街道倒映暖色灯光，镜头缓慢向前移动。",
-    "seconds": 4,
-    "resolution": "4k"
-  }'</code></pre>
-        </figure>
-        <figure>
-          <figcaption>HTTP 200 · 示例任务</figcaption>
-          <pre><code>{
-  "id": "YOUR_VIDEO_ID",
-  "object": "video",
-  "model": "seedance-2-5",
-  "status": "queued",
-  "progress": 0,
-  "created_at": 1796214600
-}</code></pre>
-        </figure>
-        <p>收到 HTTP 200 后，将 <code>id</code> 与你自己的业务订单关联。这里的成功表示任务已提交，成片由后续查询确认。</p>
-        <p class="note">提交连接超时且未收到任务 ID 时，先在<a href="/usage-logs">使用日志</a>中核对或联系管理员。再次提交可能创建另一个计费任务。</p>
-      </section>
-
-      <section id="assets" aria-labelledby="assets-title">
-        <h2 id="assets-title">参考图和素材库</h2>
-        <p>在 <code>POST /v1/videos</code> 的 <code>image_urls</code> 中传入参考图。<code>seedance-2-0</code> 最多 9 张，<code>seedance-2-5</code> 最多 30 张。临时用图可直接传公开 HTTPS 链接。重复使用同一张图时，先注册到素材库，再传素材的 <code>asset://</code> 地址。两种地址可以混用。</p>
-        <h3>素材托管与访问</h3>
-        <p>注册素材时，系统从你提供的公开 HTTPS 地址拉取并处理图片，素材按账号归属管理。建组、注册、查询和生成请求均使用 ModelSpan 的域名和 API Key。</p>
-        <p><code>data.uri</code> 是 ModelSpan 返回的 <code>asset://</code> 引用，只用于 API 调用。预览原图时可使用你原先提供的 HTTPS 地址。同一账号下的密钥可访问该账号的素材。其他账号查询或引用时会收到 HTTP 404。</p>
-        <h3>注册并生成</h3>
-        <ol>
-          <li>调用 <code>POST /v1/seedance/assets/groups</code>，发送 <code>{"name":"我的参考图"}</code>，保存返回的组 <code>data.id</code>。</li>
-          <li>调用 <code>POST /v1/seedance/assets/groups/{id}/assets</code>，发送 <code>{"url":"https://cdn.example.com/character.png","name":"角色参考"}</code>，保存返回的素材 <code>data.id</code>。</li>
-          <li>使用素材 ID 调用 <code>GET /v1/seedance/assets/items/{id}</code>。当 <code>data.status</code> 为 <code>active</code> 时，复制 <code>data.uri</code> 到生成请求的 <code>image_urls</code>。</li>
-        </ol>
-        <figure>
-          <figcaption>查询素材 · 可引用时的响应节选</figcaption>
-          <pre><code>{
-  "data": {
-    "id": "550e8400-e29b-41d4-a716-446655440000",
-    "status": "active",
-    "uri": "asset://550e8400-e29b-41d4-a716-446655440000"
-  }
-}</code></pre>
-        </figure>
-        <figure>
-          <figcaption>生成请求 · 同时使用素材库图片和公开 HTTPS 图片</figcaption>
-          <pre><code>{
-  "model": "seedance-2-0",
-  "prompt": "镜头跟随参考图里的角色沿湖边行走",
-  "seconds": 5,
-  "resolution": "720p",
-  "image_urls": [
-    "asset://550e8400-e29b-41d4-a716-446655440000",
-    "https://cdn.example.com/lakeside.png"
-  ]
-}</code></pre>
-        </figure>
-        <p>生成提交成功后，保存视频任务 ID，按<a href="#result">任务查询</a>和<a href="#download">下载</a>流程获取 MP4。</p>
-        <h3>素材接口</h3>
-        <p>素材接口使用同一把 ModelSpan API Key。创建请求使用 JSON，建议每次创建提供一个新的 <code>Idempotency-Key</code>。超时重试时重复使用原来的键和请求体。</p>
-        <div class="table-scroll" tabindex="0" aria-label="素材接口列表">
-          <table>
-            <thead><tr><th>方法和路径</th><th>用途</th></tr></thead>
-            <tbody>
-              <tr><td><code>POST /v1/seedance/assets/groups</code></td><td>建组。传 <code>name</code>，可选 <code>description</code>。HTTP 201，组 ID 在 <code>data.id</code>。</td></tr>
-              <tr><td><code>GET /v1/seedance/assets/groups</code></td><td>列出自己的素材组。可传 <code>page</code>、<code>page_size</code>。</td></tr>
-              <tr><td><code>GET /v1/seedance/assets/groups/{id}</code></td><td>查看组信息及素材数量。</td></tr>
-              <tr><td><code>POST /v1/seedance/assets/groups/{id}/assets</code></td><td>注册图片。传 <code>url</code>，可选 <code>name</code> 和 <code>media_type: "Image"</code>。HTTP 201，素材 ID 在 <code>data.id</code>。</td></tr>
-              <tr><td><code>GET /v1/seedance/assets/groups/{id}/assets</code></td><td>分页列出组里的图片和最近一次查询到的状态。</td></tr>
-              <tr><td><code>GET /v1/seedance/assets/items/{id}</code></td><td>刷新处理状态。<code>active</code> 时，将 <code>data.uri</code> 填入 <code>image_urls</code>。</td></tr>
-            </tbody>
-          </table>
-        </div>
-        <p>素材状态为 <code>processing</code> 时继续轮询，<code>failed</code> 时检查图片链接和文件后重新注册。</p>
-        <p>使用 <code>asset://</code> 生成视频时，ModelSpan 会自动使用素材所属的线路。建议用同一把密钥建组、注册图片和生成视频。换用同账号的其他密钥时，请确认其分组有权使用该素材线路和所选模型。同一单需要引用多张已注册图片时，建议从同一个素材组选取，也可搭配公网图片链接。</p>
-      </section>
-
-      <section id="result" aria-labelledby="result-title">
-        <h2 id="result-title">查询任务状态与结果</h2>
-        <p>使用同一账户的密钥，调用 <code>GET /v1/videos/{id}</code>。建议提交成功后等待几秒，再每 10 秒左右轮询一次。应用应设置自己的等待上限。</p>
-        <figure>
-          <figcaption>请求 · 将占位符换成提交返回的 id</figcaption>
-          <pre><code>export VIDEO_ID="YOUR_VIDEO_ID"
-curl --fail-with-body -sS "$MODELSPAN_ORIGIN/v1/videos/$VIDEO_ID" \
-  -H "Authorization: Bearer $MODELSPAN_API_KEY"</code></pre>
-        </figure>
-        <dl>
-          <dt><code>queued</code></dt><dd>等待处理，继续轮询。</dd>
-          <dt><code>in_progress</code></dt><dd>正在生成。<code>progress</code> 是整数百分比，可能保持一段时间。</dd>
-          <dt><code>completed</code></dt><dd>生成完成，可以获取和下载视频。</dd>
-          <dt><code>failed</code></dt><dd>生成失败，结束轮询。保留任务 ID 供排查。</dd>
-          <dt><code>unknown</code></dt><dd>当前状态未识别。稍后查询，到达客户端等待上限后保留任务 ID。</dd>
-        </dl>
-        <figure>
-          <figcaption>HTTP 200 · 生成完成示例</figcaption>
-          <pre><code>{
-  "id": "YOUR_VIDEO_ID",
-  "object": "video",
-  "model": "seedance-2-5",
-  "status": "completed",
-  "progress": 100,
-  "created_at": 1796214600,
-  "completed_at": 1796214680,
-  "video_url": "https://ark-acg-cn-beijing.tos-cn-beijing.volces.com/OBJECT_KEY?SIGNED_QUERY"
-}</code></pre>
-        </figure>
-        <p>任务完成后，<code>video_url</code> 返回火山方舟的签名下载链接。请用回包里的完整 URL 直接下载并及时保存，链接有效期由签名决定。也可以通过下方的 ModelSpan 下载接口获取成片。</p>
-      </section>
-
-      <section id="download" aria-labelledby="download-title">
-        <h2 id="download-title">下载生成的视频</h2>
-        <p>任务完成后，<code>GET /v1/videos/{id}/content</code> 会以视频字节返回成片。使用 HTTP 客户端将响应流直接写入文件。</p>
-        <figure>
-          <figcaption>请求 · 保存为 MP4</figcaption>
-          <pre><code>curl --fail --show-error -sS "$MODELSPAN_ORIGIN/v1/videos/$VIDEO_ID/content" \
-  -H "Authorization: Bearer $MODELSPAN_API_KEY" \
-  -o modelspan-video.mp4</code></pre>
-        </figure>
-        <p>下载前可以对同一路径发 <code>HEAD</code> 查看 <code>Content-Type</code> 和 <code>Accept-Ranges</code>。支持范围请求时，可用 <code>Range: bytes=0-1023</code> 获取片段，成功时返回 HTTP 206 和 <code>Content-Range</code>。</p>
-        <p class="note">直接访问结果中的媒体链接时，请使用该链接本身。ModelSpan 密钥只发给 ModelSpan 网关。</p>
-      </section>
-
-      <section id="python" aria-labelledby="python-title">
-        <h2 id="python-title">Python 完整示例</h2>
-        <p>以下脚本只使用标准库。先设置 <code>MODELSPAN_API_KEY</code> 和 <code>MODELSPAN_ORIGIN</code>，再运行脚本。该示例会提交一次计费任务。</p>
-        <figure>
-          <figcaption>Python · 提交、轮询并保存成片</figcaption>
-          <pre><code>import json
-import os
-import shutil
-import time
-from urllib.parse import quote
-from urllib.request import Request, urlopen
-
-origin = os.environ["MODELSPAN_ORIGIN"].rstrip("/")
-headers = {"Authorization": "Bearer " + os.environ["MODELSPAN_API_KEY"]}
-
-payload = {
-    "model": "seedance-2-5",
-    "prompt": "一只纸船沿着雨后的水沟缓缓漂走，镜头平稳跟随。",
-    "seconds": 5,
-    "resolution": "720p",
+<tr>
+<td>取消或删除</td>
+<td><code>DELETE /api/v3/contents/generations/tasks/{id}</code></td>
+<td>排队中的任务可申请取消，执行中的任务返回 HTTP 409。已结束的任务可删除其查询记录。</td>
+</tr>
+</tbody></table>
+</div>
+<p>创建请求可选传 <code>callback_url</code>。ModelSpan 向该地址发送 JSON 格式的 POST，字段与单笔任务查询一致。接收端按 <code>id</code> 和 <code>status</code> 去重，处理成功后返回 HTTP 2xx。</p>
+<h3 id="失败与重试">失败与重试</h3>
+<p>HTTP 错误正文包含 <code>error.code</code> 和 <code>error.message</code>。例如，查询 7 天范围以外的任务号会返回 HTTP 404，错误码为 <code>NotFound</code>。</p>
+<p>创建任务时可附带 <code>Idempotency-Key</code> 请求头（1–128 个无空格的可打印 ASCII 字符）。遇到连接超时，使用原键和原请求体重试。相同键对应不同请求体时返回 HTTP 409。未使用幂等键且未收到任务号时，先查询任务列表，避免重复创建。</p>
+</section>
+<section>
+<span class="bookmark" id="legacy" aria-hidden="true"></span>
+<span class="bookmark" id="legacy-title" aria-hidden="true"></span>
+<h2 id="new-api-默认视频接口">New API 默认视频接口</h2>
+<p>从 <code>POST /v1/videos</code> 创建任务，保存返回的 <code>task_…</code> 编号。查询成功后，成片地址在响应顶层的 <code>video_url</code>。以下命令在 Bash 中运行。</p>
+<h3 id="查询可用模型">查询可用模型</h3>
+<p><code>GET /v1/models</code> 返回当前密钥可调用的模型。Seedance 标准版在本接口使用 <code>seedance-2-0</code>、<code>seedance-2-5</code>。</p>
+<figure><pre><code class="language-bash">curl --fail-with-body -sS &quot;$MODELSPAN_ORIGIN/v1/models&quot; \
+  -H &quot;Authorization: Bearer $MODELSPAN_API_KEY&quot; | jq -r &#39;.data[].id&#39;
+</code></pre></figure>
+<span class="bookmark" id="submit" aria-hidden="true"></span>
+<span class="bookmark" id="submit-title" aria-hidden="true"></span>
+<h3 id="创建视频任务">创建视频任务</h3>
+<p><code>POST /v1/videos</code> 接收 JSON。下例用一张公网参考图生成 4 秒、480p 的视频。从创建响应中取出 <code>id</code>，保存为 <code>VIDEO_ID</code>。</p>
+<figure><pre><code class="language-bash">curl --fail-with-body -sS &quot;$MODELSPAN_ORIGIN/v1/videos&quot; \
+  -H &quot;Authorization: Bearer $MODELSPAN_API_KEY&quot; \
+  -H &quot;Content-Type: application/json&quot; \
+  -d &quot;$(jq -n --arg image &quot;$REFERENCE_IMAGE_URL&quot; &#39;{
+    &quot;model&quot;: &quot;seedance-2-0&quot;,
+    &quot;prompt&quot;: &quot;保留插画中的主体和配色，镜头缓慢向前推进。&quot;,
+    &quot;seconds&quot;: 4,
+    &quot;resolution&quot;: &quot;480p&quot;,
+    &quot;image_urls&quot;: [$image]
+  }&#39;)&quot; -o video-created.json
+VIDEO_ID=$(jq -er &#39;.id&#39; video-created.json)
+</code></pre></figure>
+<p>创建响应节选（HTTP 200）</p>
+<figure><pre><code class="language-json">{
+  &quot;id&quot;: &quot;task_EXAMPLE&quot;,
+  &quot;object&quot;: &quot;video&quot;,
+  &quot;status&quot;: &quot;queued&quot;,
+  &quot;progress&quot;: 0
 }
-create = Request(
-    origin + "/v1/videos",
-    data=json.dumps(payload).encode("utf-8"),
-    headers={**headers, "Content-Type": "application/json"},
-    method="POST",
-)
-with urlopen(create, timeout=90) as response:
-    task = json.load(response)
+</code></pre></figure>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">请求字段</th>
+<th scope="col">类型</th>
+<th scope="col">说明</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>model</code></td>
+<td>string，必填</td>
+<td>当前密钥可用的模型 ID。</td>
+</tr>
+<tr>
+<td><code>prompt</code></td>
+<td>string，必填</td>
+<td>非空提示词，最多 4000 个字符。</td>
+</tr>
+<tr>
+<td><code>image_urls</code></td>
+<td>string[]</td>
+<td>每项为公网 HTTPS 图片地址或已就绪的 ModelSpan 素材 URI。纯文本生成时省略。2.0 最多 9 张，2.5 最多 30 张。</td>
+</tr>
+<tr>
+<td><code>seconds</code></td>
+<td>integer</td>
+<td>2.0 支持 4–15 秒，默认 4 秒。2.5 支持 4–30 秒，默认 5 秒。<code>duration</code> 与 <code>seconds</code> 同义，同时传入时取值须相等。</td>
+</tr>
+<tr>
+<td><code>resolution</code></td>
+<td>string</td>
+<td>默认 <code>480p</code>。可选 <code>480p</code>、<code>720p</code>、<code>1080p</code>。2.5 还支持 <code>4k</code>。</td>
+</tr>
+<tr>
+<td><code>ratio</code></td>
+<td>string</td>
+<td><code>adaptive</code>、<code>21:9</code>、<code>16:9</code>、<code>4:3</code>、<code>1:1</code>、<code>3:4</code>、<code>9:16</code>。</td>
+</tr>
+<tr>
+<td><code>seed</code></td>
+<td>integer</td>
+<td>随机种子，取值范围 −1 至 2147483647。</td>
+</tr>
+<tr>
+<td><code>generate_audio</code>、<code>watermark</code></td>
+<td>boolean</td>
+<td>分别控制是否生成音轨、是否添加水印。</td>
+</tr>
+<tr>
+<td><code>callback_url</code></td>
+<td>string</td>
+<td>接收任务状态通知的公网 HTTPS 地址。回调使用本接口的 <code>task_…</code> 编号。</td>
+</tr>
+<tr>
+<td><code>draft</code></td>
+<td>boolean</td>
+<td>2.5 可传 <code>true</code> 创建 480p 样片。</td>
+</tr>
+<tr>
+<td><code>n</code></td>
+<td>integer</td>
+<td>单次请求生成一个视频。可省略，传入时取 <code>1</code>。</td>
+</tr>
+</tbody></table>
+</div>
+<span class="bookmark" id="result" aria-hidden="true"></span>
+<span class="bookmark" id="result-title" aria-hidden="true"></span>
+<span class="bookmark" id="download" aria-hidden="true"></span>
+<span class="bookmark" id="download-title" aria-hidden="true"></span>
+<h3 id="查询任务与下载成片">查询任务与下载成片</h3>
+<p><code>GET /v1/videos/{id}</code> 返回当前状态。以下脚本沿用创建时取得的 <code>VIDEO_ID</code>，每 10 秒查询一次，最多查询 120 次。</p>
+<figure><pre><code class="language-bash">for ((i=0; i&lt;120; i++)); do
+  curl --fail-with-body -sS --max-time 30 &quot;$MODELSPAN_ORIGIN/v1/videos/$VIDEO_ID&quot; \
+    -H &quot;Authorization: Bearer $MODELSPAN_API_KEY&quot; -o video-status.json || break
+  case $(jq -r &#39;.status&#39; video-status.json) in
+    completed) jq -r &#39;.video_url&#39; video-status.json; break ;;
+    failed)    jq . video-status.json &gt;&amp;2; break ;;
+    queued|in_progress|unknown) sleep 10 ;;
+    *)         jq . video-status.json &gt;&amp;2; break ;;
+  esac
+done
+</code></pre></figure>
+<p>完成响应节选（任务号、对象路径和签名已脱敏）</p>
+<figure><pre><code class="language-json">{
+  &quot;id&quot;: &quot;task_EXAMPLE&quot;,
+  &quot;object&quot;: &quot;video&quot;,
+  &quot;status&quot;: &quot;completed&quot;,
+  &quot;progress&quot;: 100,
+  &quot;video_url&quot;: &quot;https://ark-acg-cn-beijing.tos-cn-beijing.volces.com/OBJECT_KEY.mp4?SIGNED_QUERY&quot;
+}
+</code></pre></figure>
+<p><code>progress</code> 为整数百分比。创建时间 <code>created_at</code> 和完成时间 <code>completed_at</code> 均为 Unix 秒。收到 <code>completed</code> 后，对 <code>video_url</code> 的完整签名地址发起 GET 即可下载火山原片。下载请求无需 API Key。也可用同一账户的密钥从 ModelSpan 下载。</p>
+<figure><pre><code class="language-bash">curl --fail -sS &quot;$MODELSPAN_ORIGIN/v1/videos/$VIDEO_ID/content&quot; \
+  -H &quot;Authorization: Bearer $MODELSPAN_API_KEY&quot; -o video.mp4
+</code></pre></figure>
+<p><code>HEAD /v1/videos/{id}/content</code> 可查看媒体响应头。支持范围下载时，带 <code>Range</code> 的请求返回 HTTP 206。</p>
+<span class="bookmark" id="errors" aria-hidden="true"></span>
+<span class="bookmark" id="errors-title" aria-hidden="true"></span>
+<h3 id="错误处理">错误处理</h3>
+<p>查询未知任务或其他账户的任务时，服务返回 HTTP 400。</p>
+<figure><pre><code class="language-json">{&quot;code&quot;:&quot;task_not_exist&quot;,&quot;message&quot;:&quot;task_not_exist&quot;,&quot;data&quot;:null}
+</code></pre></figure>
+<p>核对任务号是否来自本接口，以及密钥所属账户。创建请求返回 400 时查看 <code>error.message</code> 并核对请求字段。任务返回 <code>failed</code> 时停止轮询。提交连接超时且未收到任务号时，先核对使用日志，再决定是否重提。重复提交可能产生第二笔订单。</p>
+</section>
+<section>
+<span class="bookmark" id="assets" aria-hidden="true"></span>
+<span class="bookmark" id="assets-title" aria-hidden="true"></span>
+<span class="bookmark" id="native-assets" aria-hidden="true"></span>
+<span class="bookmark" id="native-assets-title" aria-hidden="true"></span>
+<h2 id="modelspan-参考图素材库">ModelSpan 参考图素材库</h2>
+<p>单次使用的参考图可以直接传公网 HTTPS 地址。需要反复使用同一张图时，可将图片注册到 ModelSpan 素材组。注册成功后得到一个图片 ID。图片处理完成后，用 <code>data.uri</code> 引用它。</p>
+<p>方舟原生私有素材库（<code>CreateAsset</code>、<code>asset-…</code>）暂未开放。使用方舟 SDK 时，可以直接将公网图片地址传入 <code>content[].image_url.url</code>。</p>
+<h3 id="建组注册和查询">建组、注册和查询</h3>
+<p>示例使用前文的 <code>REFERENCE_IMAGE_URL</code>。如果图片地址带有签名，请确保签名在处理期间有效。</p>
+<figure><pre><code class="language-bash">ASSETS=&quot;$MODELSPAN_ORIGIN/v1/seedance/assets&quot;
+AUTH=&quot;Authorization: Bearer $MODELSPAN_API_KEY&quot;
 
-task_id = task["id"]
-print("任务 ID:", task_id, flush=True)
-task_url = origin + "/v1/videos/" + quote(task_id, safe="")
-deadline = time.monotonic() + 600
+# 创建素材组，保存组 ID
+GROUP_ID=$(curl -fsS &quot;$ASSETS/groups&quot; \
+  -H &quot;$AUTH&quot; -H &#39;Content-Type: application/json&#39; \
+  -H &#39;Idempotency-Key: lookbook-group-001&#39; \
+  -d &#39;{&quot;name&quot;:&quot;产品参考图&quot;}&#39; | jq -er &#39;.data.id&#39;)
 
-while task["status"] not in {"completed", "failed"}:
-    if time.monotonic() &gt;= deadline:
-        raise TimeoutError(f"等待超时，稍后继续查询任务 {task_id}")
-    time.sleep(10)
-    with urlopen(Request(task_url, headers=headers), timeout=30) as response:
-        task = json.load(response)
-    print(task["status"], task.get("progress"), flush=True)
+# 注册图片，保存图片 ID
+ASSET_ID=$(curl -fsS &quot;$ASSETS/groups/$GROUP_ID/assets&quot; \
+  -H &quot;$AUTH&quot; -H &#39;Content-Type: application/json&#39; \
+  -H &#39;Idempotency-Key: lookbook-image-001&#39; \
+  -d &quot;$(jq -n --arg url &quot;$REFERENCE_IMAGE_URL&quot; &#39;{url:$url, name:&quot;产品正面&quot;}&#39;)&quot; \
+  | jq -er &#39;.data.id&#39;)
 
-if task["status"] == "failed":
-    raise RuntimeError(f"视频生成失败，请核对任务 {task_id}")
-
-with urlopen(Request(task_url + "/content", headers=headers), timeout=90) as video:
-    with open("modelspan-video.mp4", "wb") as output:
-        shutil.copyfileobj(video, output)
-print("视频已保存为 modelspan-video.mp4")</code></pre>
-        </figure>
-        <p class="note">示例的十分钟等待上限只控制本地脚本。达到上限后，用已打印的任务 ID 继续查询。</p>
-      </section>
-
-      <section id="errors" aria-labelledby="errors-title">
-        <h2 id="errors-title">错误响应与排障</h2>
-        <p>接口失败时先看 HTTP 状态，再读取错误正文。模型鉴权、生成和下载的错误通常在 <code>error</code> 对象里，包含 <code>message</code>、<code>type</code>，有时还有 <code>code</code>。任务查询返回 <code>task_not_exist</code> 时，错误字段位于顶层。</p>
-        <figure>
-          <figcaption>HTTP 400 · 任务不存在或当前账户无法查询</figcaption>
-          <pre><code>{
-  "code": "task_not_exist",
-  "message": "task_not_exist",
-  "data": null
-}</code></pre>
-        </figure>
-        <div class="table-scroll" tabindex="0" aria-label="接口常见错误及排查方法">
-          <table>
-            <thead><tr><th scope="col">状态与场景</th><th scope="col">如何处理</th></tr></thead>
-            <tbody>
-              <tr><td>400 · 提交参数错误</td><td>确认提示词非空，时长和分辨率符合模型表，JSON 字段都在请求参数清单中。</td></tr>
-              <tr><td>400 · <code>task_not_exist</code></td><td>核对任务 ID，并使用提交任务的账户。查询路径使用 <code>/v1/videos/{id}</code>。</td></tr>
-              <tr><td>401 · 鉴权失败</td><td>检查 Bearer 头、<code>sk-</code> 前缀、密钥完整性、状态和有效期。</td></tr>
-              <tr><td>403 · 权限或额度限制</td><td>核对账户状态、模型分组、IP 白名单和可用额度，并查看错误信息。</td></tr>
-              <tr><td>409 · <code>asset_not_ready</code></td><td>查询素材状态。若为 <code>processing</code>，等到 <code>active</code> 后再提交视频。若为 <code>failed</code>，请检查图片链接和文件后重新注册。</td></tr>
-              <tr><td>403 · <code>asset_channel_forbidden</code></td><td>确认当前密钥的分组有权使用素材所属的线路，并已开通所选模型。</td></tr>
-              <tr><td>400 · <code>incompatible_asset_accounts</code></td><td>本次引用的素材不能一起使用。请将需要搭配的图片注册到同一个素材组，使用该组返回的素材 URI 重新提交。</td></tr>
-              <tr><td>400 / 404 / 410 · 视频内容不可获取</td><td>确认任务为 <code>completed</code>。若产物已不可用，保留任务 ID 联系管理员。</td></tr>
-              <tr><td>429 · 请求过多</td><td>降低并发或放慢查询。响应有 <code>Retry-After</code> 时按其提示等待。</td></tr>
-              <tr><td>5xx 或连接超时</td><td>对查询请求稍后退避重试。提交结果不明确时先核对有无任务记录，再决定是否重提。</td></tr>
-            </tbody>
-          </table>
-        </div>
-        <h3>接入时容易遇到的情况</h3>
-        <dl>
-          <dt>查询 HTTP 200，视频却还没生成</dt><dd>HTTP 200 表示查到任务。到 <code>completed</code> 后再下载，遇到 <code>failed</code> 则停止轮询。</dd>
-          <dt>参考图无法使用</dt><dd>确认参考图数量符合所选模型和分辨率的限制。如果使用 <code>asset://</code>，先通过素材查询接口确认状态为 <code>active</code>。</dd>
-          <dt>任务长时间停在同一状态</dt><dd>记录模型、任务 ID、提交时间和最近一次响应，联系管理员排查。请求日志中请遮盖密钥和带签名的媒体链接。</dd>
-        </dl>
-      </section>
-        </details>
-      </section>
+# 刷新处理状态
+curl -fsS -H &quot;$AUTH&quot; &quot;$ASSETS/items/$ASSET_ID&quot; | jq &#39;.data | {id, status, uri}&#39;
+</code></pre></figure>
+<p>建组和注册成功时返回 HTTP 201。示例中的两个 <code>Idempotency-Key</code> 分别标识一次建组和一次注册。重试同一操作时保留原键和请求体。创建新的组或图片时换一个键。</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col"><code>data.status</code></th>
+<th scope="col">处理方式</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>processing</code></td>
+<td>图片仍在处理，稍后再次查询图片 ID。</td>
+</tr>
+<tr>
+<td><code>active</code></td>
+<td>复制 <code>data.uri</code>（格式为 <code>asset://&lt;图片 UUID&gt;</code>），填入 New API 视频请求的 <code>image_urls</code> 数组。该字段也接受公网 HTTPS 图片地址。</td>
+</tr>
+<tr>
+<td><code>failed</code></td>
+<td>检查源文件及其访问权限，修正后重新注册。</td>
+</tr>
+</tbody></table>
+</div>
+<p>素材按账户归属。其他账户查询该素材会收到 HTTP 404。同一视频需要多张已注册图片时，放在同一个素材组可确保素材归属一致。跨组引用若返回 HTTP 400（<code>incompatible_asset_accounts</code>），把要搭配的图片注册到同一组后重试。HTTP 409（<code>asset_not_ready</code>）表示引用的图片尚未就绪。</p>
+<h3 id="素材接口">素材接口</h3>
+<p>下表的路径均以 <code>/v1/seedance/assets</code> 为前缀。</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">方法</th>
+<th scope="col">路径</th>
+<th scope="col">参数或结果</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>POST</td>
+<td><code>/groups</code></td>
+<td>必填 <code>name</code>（1–64 字符），可选 <code>description</code>（最多 512 字符）。</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/groups</code></td>
+<td>分页列出当前账户的素材组。</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/groups/{group_id}</code></td>
+<td>返回组详情，<code>data.asset_count</code> 为组内图片数。</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/groups/{group_id}/assets</code></td>
+<td>必填 <code>url</code>，可选 <code>name</code>（1–64 字符）和 <code>media_type</code>（仅支持 <code>Image</code>）。</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/groups/{group_id}/assets</code></td>
+<td>分页列出组内图片，包含最近一次查询到的状态。</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/items/{asset_id}</code></td>
+<td>刷新单张图片的处理状态，读取 <code>data.status</code> 和 <code>data.uri</code>。</td>
+</tr>
+</tbody></table>
+</div>
+<p>两个列表都接受 <code>page</code>（从 1 起）和 <code>page_size</code>（默认 20，范围 1–100）。分页结果在 <code>data.items</code>，总数在 <code>data.total</code>。</p>
+</section>
+<section>
+<span class="bookmark" id="usage" aria-hidden="true"></span>
+<span class="bookmark" id="usage-title" aria-hidden="true"></span>
+<h2 id="额度与视频账单">额度与视频账单</h2>
+<h3 id="查询密钥额度">查询密钥额度</h3>
+<figure><pre><code class="language-bash">curl -fsS &quot;$MODELSPAN_ORIGIN/api/usage/token/&quot; \
+  -H &quot;Authorization: Bearer $MODELSPAN_API_KEY&quot;
+</code></pre></figure>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">响应字段</th>
+<th scope="col">含义</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>data.total_granted</code>、<code>data.total_used</code>、<code>data.total_available</code></td>
+<td>当前密钥的总额度、已用额度和剩余额度，单位为平台额度。</td>
+</tr>
+<tr>
+<td><code>data.unlimited_quota</code></td>
+<td>为 <code>true</code> 时，密钥本身不设额度上限，调用仍受账户余额限制。</td>
+</tr>
+<tr>
+<td><code>data.expires_at</code></td>
+<td>密钥到期时间，Unix 秒。<code>0</code> 表示长期有效。</td>
+</tr>
+<tr>
+<td><code>data.model_limits_enabled</code>、<code>data.model_limits</code></td>
+<td>是否启用了密钥模型限制，以及所配置的模型清单。</td>
+</tr>
+<tr>
+<td><code>data.user_quota</code></td>
+<td>密钥开启「允许查询用户额度」后返回，包含账户的 <code>total_available</code> 和 <code>total_used</code>。</td>
+</tr>
+</tbody></table>
+</div>
+<span class="bookmark" id="video-billing" aria-hidden="true"></span>
+<h3 id="按任务查询账单">按任务查询账单</h3>
+<p>使用提交任务的同一把 API Key 查询。两种视频接口共用此账单接口，<code>TASK_ID</code> 填创建响应的 <code>id</code>，保留 <code>cgt-</code> 或 <code>task_</code> 前缀。查询前，在终端设置 <code>TASK_ID</code>。</p>
+<figure><pre><code class="language-bash">TASK_ID=&quot;替换为创建响应中的完整 id&quot;
+curl -fsS &quot;$MODELSPAN_ORIGIN/v1/billing/usage/$TASK_ID&quot; \
+  -H &quot;Authorization: Bearer $MODELSPAN_API_KEY&quot;
+</code></pre></figure>
+<p>HTTP 200 响应示例（金额为演示值）</p>
+<figure><pre><code class="language-json">{
+  &quot;data&quot;: {
+    &quot;task_id&quot;: &quot;task_example&quot;,
+    &quot;model&quot;: &quot;seedance-2-0&quot;,
+    &quot;task_status&quot;: &quot;completed&quot;,
+    &quot;billing_status&quot;: &quot;settled&quot;,
+    &quot;created_at&quot;: 1796083210,
+    &quot;completed_at&quot;: 1796083324,
+    &quot;currency&quot;: &quot;USD&quot;,
+    &quot;precharged_quota&quot;: 110000,
+    &quot;charged_quota&quot;: 100000,
+    &quot;refunded_quota&quot;: 10000,
+    &quot;precharged_usd&quot;: &quot;0.22&quot;,
+    &quot;charged_usd&quot;: &quot;0.2&quot;,
+    &quot;refunded_usd&quot;: &quot;0.02&quot;
+  }
+}
+</code></pre></figure>
+<p>状态为 <code>settled</code> 时，按 <code>charged_usd</code> 对账。该字段已扣除退款。<code>precharged_usd</code> 是提交时预扣的金额，<code>refunded_usd</code> 是已退金额。<code>*_usd</code> 为十进制字符串，<code>*_quota</code> 为整数额度。金额为 <code>null</code> 表示暂无可核实的数值。</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col"><code>billing_status</code></th>
+<th scope="col">含义</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>pending</code></td>
+<td>等待结算。</td>
+</tr>
+<tr>
+<td><code>settled</code></td>
+<td>已结算，可读取净扣费。</td>
+</tr>
+<tr>
+<td><code>refunded</code></td>
+<td>已全额退款。</td>
+</tr>
+<tr>
+<td><code>refund_pending</code></td>
+<td>任务失败，退款尚待确认。</td>
+</tr>
+<tr>
+<td><code>unknown</code></td>
+<td>当前记录不足以确认结算或退款。</td>
+</tr>
+</tbody></table>
+</div>
+<h3 id="分页查询账单">分页查询账单</h3>
+<figure><pre><code class="language-bash">curl -fsS --get &quot;$MODELSPAN_ORIGIN/v1/billing/usage&quot; \
+  -H &quot;Authorization: Bearer $MODELSPAN_API_KEY&quot; \
+  --data-urlencode &#39;model=doubao-seedance-2-0-260128&#39; \
+  --data-urlencode &#39;page=1&#39; --data-urlencode &#39;page_size=20&#39;
+</code></pre></figure>
+<p>按 <code>model</code> 或任务创建时间筛选。<code>start_time</code> 含起始秒，<code>end_time</code> 不含结束秒，均使用 Unix 秒。结果按创建时间倒序排列，<code>data.items</code> 为当前页账单，<code>data.total</code> 为匹配总数。<code>page</code> 从 1 起，<code>page_size</code> 默认 20，范围 1–100。</p>
+<p>HTTP 400 和 <code>error.code=invalid_billing_query</code> 表示筛选参数无效。单笔查询返回 HTTP 404 和 <code>error.code=billing_not_found</code> 时，核对任务 ID 和提交时的 API Key。</p>
+<p><a href="https://tk12.karsop.cn/pricing">模型价格</a> · <a href="https://tk12.karsop.cn/usage-logs">使用日志</a></p>
+</section>
 
       <footer>
         Frontend design and development by New API contributors.
