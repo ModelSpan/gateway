@@ -339,6 +339,12 @@ func TestPublicReferenceWithoutAssetLibrary(t *testing.T) {
 	}{
 		{"Ark image", `{"model":"doubao-seedance-2-0-260128","content":[{"type":"image_url","role":"reference_image","image_url":{"url":"` + link + `"}}]}`, 200},
 		{"legacy image", `{"model":"seedance-2-0","prompt":"falling leaf","image_urls":["` + link + `"]}`, 200},
+		{"Ark Fast", `{"model":"doubao-seedance-2-0-fast-260128","content":[{"type":"image_url","role":"reference_image","image_url":{"url":"` + link + `"}}]}`, 200},
+		{"Ark Mini", `{"model":"doubao-seedance-2-0-mini-260615","content":[{"type":"image_url","role":"reference_image","image_url":{"url":"` + link + `"}}]}`, 200},
+		{"Ark Flash", `{"model":"doubao-seedance-2-5-flash-261115","content":[{"type":"image_url","role":"reference_image","image_url":{"url":"` + link + `"}}]}`, 200},
+		{"legacy Fast", `{"model":"seedance-2-0-fast","prompt":"falling leaf","image_urls":["` + link + `"]}`, 200},
+		{"legacy Mini", `{"model":"seedance-2-0-mini","prompt":"falling leaf","image_urls":["` + link + `"]}`, 200},
+		{"legacy Flash", `{"model":"seedance-2-5-flash","prompt":"falling leaf","image_urls":["` + link + `"]}`, 200},
 		{"private URI", `{"model":"seedance-2-0","prompt":"falling leaf","image_urls":["asset://asset-20261207123456-abcde"]}`, 404},
 		{"invalid media", `{"model":"seedance-2-0","prompt":"falling leaf","image_urls":["https://localhost/leaf.png"]}`, 400},
 	} {
@@ -387,9 +393,17 @@ func TestTwoAssetChannels(t *testing.T) {
 	t.Logf("%s %s", db.Dialector.Name(), version)
 	require.NoError(t, db.AutoMigrate(&resource{}, &model.Ability{}, &model.Channel{}))
 	for _, id := range []int{14, 15} {
-		require.NoError(t, db.Create(&model.Channel{Id: id, Status: common.ChannelStatusEnabled, Group: "default", Models: "seedance-2-5"}).Error)
-		require.NoError(t, db.Create(&model.Ability{Group: "default", Model: "seedance-2-5", ChannelId: id, Enabled: true}).Error)
+		models := "seedance-2-5"
+		if id == 15 {
+			models += ",doubao-seedance-2-5-flash-261115"
+		}
+		ch := &model.Channel{Id: id, Status: common.ChannelStatusEnabled, Group: "default", Models: models}
+		require.NoError(t, db.Create(ch).Error)
+		require.NoError(t, ch.AddAbilities(db))
 	}
+	videoOnly := &model.Channel{Id: 16, Status: common.ChannelStatusEnabled, Group: "default", Models: "seedance-2-0-mini,doubao-seedance-2-0-mini-260615"}
+	require.NoError(t, db.Create(videoOnly).Error)
+	require.NoError(t, videoOnly.AddAbilities(db))
 	model.InitChannelCache()
 	ruty := assetChannel{14, providerRuty, rutyPlugin, digest("ruty-credential"), rutyClient{
 		baseURL: "https://www.ruty.ai", key: "ruty-credential",
@@ -518,6 +532,20 @@ func TestTwoAssetChannels(t *testing.T) {
 	require.NotNil(t, newAsset.URI)
 	assert.Equal(t, assetScheme+newAsset.ID, *newAsset.URI)
 	assert.Equal(t, 1, imagePosts)
+	flashRequest := gin.H{"model": "doubao-seedance-2-5-flash-261115", "prompt": "An owl in flight", "image_urls": []string{*newAsset.URI}}
+	verified := request(http.MethodPost, "/v1/videos", flashRequest, "", http.StatusOK)
+	assert.Contains(t, verified.Body.String(), "asset://"+stackImage)
+	images := slices.Repeat([]string{*newAsset.URI}, 11)
+	flashRequest["image_urls"] = images
+	request(http.MethodPost, "/v1/videos", flashRequest, "", http.StatusBadRequest)
+	// Mini is enabled on a separate video account. Neither protocol may
+	// forward a registered asset from the original library account to Mini.
+	privateRef := gin.H{"model": "seedance-2-0-mini", "prompt": "A bird", "image_urls": []string{*newAsset.URI}}
+	rejected := request(http.MethodPost, "/v1/videos", privateRef, "", http.StatusForbidden)
+	assert.Contains(t, rejected.Body.String(), "asset_channel_forbidden")
+	privateArk := gin.H{"model": "doubao-seedance-2-0-mini-260615", "content": []gin.H{{"type": "image_url", "role": "reference_image", "image_url": gin.H{"url": *newAsset.URI}}}}
+	rejected = request(http.MethodPost, "/v1/videos", privateArk, "", http.StatusForbidden)
+	assert.Contains(t, rejected.Body.String(), "asset_channel_forbidden")
 	createGroup("Uncertain result", "group-timeout", http.StatusBadGateway)
 	createGroup("Uncertain result", "group-timeout", http.StatusConflict)
 	assert.Equal(t, 2, groupPosts)

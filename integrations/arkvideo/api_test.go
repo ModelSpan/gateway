@@ -164,6 +164,35 @@ func TestArkDoesNotExposeUnsupportedReceiptURLs(t *testing.T) {
 	}
 }
 
+func TestVariantReceiptMatchesRequestedModel(t *testing.T) {
+	const id = "cgt-20261207080000-test"
+	const fast = "doubao-seedance-2-0-fast-260128"
+	const mini = "doubao-seedance-2-0-mini-260615"
+	const flash = "doubao-seedance-2-5-flash-261115"
+	for _, tc := range []struct {
+		public, mapped, receipt string
+		want                    string
+	}{
+		{fast, "ep-fast", fast, fast},
+		{mini, "seedance-2-0-mini", mini, mini},
+		{"seedance-2-5-flash", flash, flash, flash},
+		{fast, "ep-fast", mini, ""},
+		{flash, "seedance-2-5", "doubao-seedance-2-5-260628", ""},
+		{fast, "seedance-2-0-fast", "doubao-seedance-2-0-fast-270101", ""},
+		{mini, "", "doubao-seedance-2-0-flash-260615", ""},
+	} {
+		task := model.Task{Status: model.TaskStatusInProgress, Properties: model.Properties{OriginModelName: tc.public, UpstreamModelName: tc.mapped}}
+		task.SetData(map[string]string{"model": tc.receipt, "status": "running"})
+		result, err := officialSnapshot(&task, id)
+		if tc.want == "" {
+			assert.Error(t, err, "%+v", tc)
+			continue
+		}
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, result["model"])
+	}
+}
+
 func TestInterruptedArkWaitKeepsReservation(t *testing.T) {
 	db := arkTestDB(t, sqlite.Open("file:"+uuid.NewString()+"?mode=memory&cache=shared"))
 	original := model.DB

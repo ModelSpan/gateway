@@ -92,10 +92,90 @@ func TestSeedanceProtocol(t *testing.T) {
 		ctx["upstreamModel"] = "doubao-seedance-2-0-270101"
 		_, err := call("buildSubmitRequest", ctx)
 		require.ErrorContains(t, err, "Use 480p, 720p or 1080p")
-		ctx["upstreamModel"] = "doubao-seedance-2-5-flash-270101"
+		ctx["upstreamModel"] = "doubao-seedance-2-5-mini-270101"
 		_, err = call("extractUsage", ctx)
 		require.ErrorContains(t, err, "Unsupported video model")
 	})
+	for _, tc := range []struct {
+		short, version        string
+		maxSeconds, pixels480 int
+		maxImages, maxAudio   int
+	}{
+		{"seedance-2-0-fast", "260128", 15, 864 * 496, 9, 3},
+		{"seedance-2-0-mini", "260615", 15, 864 * 496, 9, 3},
+		{"seedance-2-5-flash", "261115", 30, 854 * 480, 10, 5},
+	} {
+		t.Run(tc.short, func(t *testing.T) {
+			listed := "doubao-" + tc.short + "-" + tc.version
+			shortSchema, examples := plugin.Meta.UsageForModel(tc.short)
+			for _, publicID := range []string{tc.short, listed} {
+				require.Contains(t, plugin.Meta.Models, publicID)
+				schema, samples := plugin.Meta.UsageForModel(publicID)
+				assert.Equal(t, shortSchema, schema)
+				assert.Equal(t, examples, samples)
+				assert.ElementsMatch(t, []string{"480p", "720p"}, schema["resolution"].Enum)
+				assert.Equal(t, "token", schema["tokens"].Unit)
+			}
+			official := "doubao-" + tc.short + "-270101"
+			ctx := contextFor(object{"content": text, "duration": 4, "resolution": "480p"})
+			ctx["model"], ctx["upstreamModel"] = tc.short, official
+			schema, _ := plugin.Meta.UsageForModels(official, tc.short)
+			assert.ElementsMatch(t, []string{"480p", "720p"}, schema["resolution"].Enum)
+			v, err := call("buildSubmitRequest", ctx)
+			require.NoError(t, err)
+			assert.Equal(t, official, v["body"].(object)["model"])
+			v, err = call("extractUsage", ctx)
+			require.NoError(t, err)
+			expected := object{"tokens": (tc.pixels480*97 + 1023) / 1024, "resolution": "480p"}
+			assert.JSONEq(t, jsonText(t, expected), jsonText(t, v))
+
+			ctx["model"], ctx["upstreamModel"] = official, "deployment-video"
+			ctx["requestBody"] = object{"prompt": "A bird", "seconds": tc.maxSeconds, "resolution": "720p"}
+			v, err = call("buildSubmitRequest", ctx)
+			require.NoError(t, err)
+			assert.Equal(t, "deployment-video", v["body"].(object)["model"])
+			assert.JSONEq(t, jsonText(t, tc.maxSeconds), jsonText(t, v["body"].(object)["duration"]))
+			for _, invalid := range []object{
+				{"content": text, "resolution": "1080p"}, {"content": text, "resolution": "4k"},
+				{"content": text, "duration": 3}, {"content": text, "duration": tc.maxSeconds + 1},
+				{"content": text, "draft": true}, {"content": []any{object{"type": "draft_task", "draft_task": object{"id": "task_local"}}}},
+			} {
+				ctx["requestBody"] = invalid
+				_, err := call("extractUsage", ctx)
+				require.Error(t, err, "%v", invalid)
+			}
+			ctx["requestBody"] = object{"content": text, "duration": -1}
+			v, err = call("extractUsage", ctx)
+			require.NoError(t, err)
+			expected = object{"tokens": 900 * (24*tc.maxSeconds + 1), "resolution": "720p"}
+			assert.JSONEq(t, jsonText(t, expected), jsonText(t, v))
+
+			image := object{"type": "image_url", "role": "reference_image", "image_url": object{"url": "https://example.org/image"}}
+			audio := object{"type": "audio_url", "role": "reference_audio", "audio_url": object{"url": "https://example.org/audio"}}
+			var refs []any
+			for range tc.maxImages {
+				refs = append(refs, image)
+			}
+			for range tc.maxAudio {
+				refs = append(refs, audio)
+			}
+			ctx["requestBody"] = object{"content": refs}
+			_, err = call("extractUsage", ctx)
+			require.NoError(t, err)
+			for _, extra := range []object{image, audio} {
+				ctx["requestBody"] = object{"content": append(refs, extra)}
+				_, err = call("extractUsage", ctx)
+				require.ErrorContains(t, err, "Too many reference media items")
+			}
+			ctx["requestBody"] = object{"content": []any{audio}, "output_format": "mov"}
+			_, err = call("extractUsage", ctx)
+			if tc.short == "seedance-2-5-flash" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, "Include a reference image")
+			}
+		})
+	}
 	t.Run("versioned Ark model IDs and optional fields survive the relay", func(t *testing.T) {
 		ctx := contextFor(object{"content": text, "resolution": "4k", "duration": 4, "return_last_frame": false,
 			"output_format": "mov", "execution_expires_after": 3600, "priority": 0, "safety_identifier": "client-a",

@@ -39,10 +39,14 @@ func TestArkModelsShowsOnlyPricedAuthorizedVideoVersions(t *testing.T) {
 	const id20 = "doubao-seedance-2-0-260128"
 	const id25 = "doubao-seedance-2-5-260628"
 	const later = "doubao-seedance-2-5-261201"
+	const fast = "doubao-seedance-2-0-fast-260128"
+	const mini = "doubao-seedance-2-0-mini-260615"
+	const flash = "doubao-seedance-2-5-flash-261115"
+	const wrong = "doubao-seedance-2-5-flash-270101"
 	setting := `{"task_plugin_key":"seedance-metered"}`
 	otherPlugin := `{"task_plugin_key":"other-plugin"}`
-	mapping := `{"doubao-seedance-2-0-260128":"legacy-20","legacy-20":"seedance-2-0"}`
-	ch := &model.Channel{Id: 71, Type: constant.ChannelTypeTaskPlugin, Name: "video", Status: common.ChannelStatusEnabled, Group: "test", Models: strings.Join([]string{id20, id25, "seedance-2-0"}, ","), Setting: &setting, ModelMapping: &mapping}
+	mapping := `{"doubao-seedance-2-0-260128":"legacy-20","legacy-20":"seedance-2-0","doubao-seedance-2-0-fast-260128":"seedance-2-0-fast","doubao-seedance-2-5-flash-270101":"seedance-2-5"}`
+	ch := &model.Channel{Id: 71, Type: constant.ChannelTypeTaskPlugin, Name: "video", Status: common.ChannelStatusEnabled, Group: "test", Models: strings.Join([]string{id20, id25, fast, mini, flash, wrong, "seedance-2-0"}, ","), Setting: &setting, ModelMapping: &mapping}
 	for _, channel := range []*model.Channel{
 		ch,
 		{Id: 72, Type: constant.ChannelTypeTaskPlugin, Status: common.ChannelStatusEnabled, Group: "test", Models: later, Setting: &otherPlugin},
@@ -56,7 +60,10 @@ func TestArkModelsShowsOnlyPricedAuthorizedVideoVersions(t *testing.T) {
 	old := cfg.PluginBillingExpr
 	t.Cleanup(func() { cfg.PluginBillingExpr = old })
 	const price = `u("tokens") * 3`
-	cfg.PluginBillingExpr = map[string]string{pluginKey + "::seedance-2-0": price, pluginKey + "::" + id25: price, pluginKey + "::" + later: price}
+	cfg.PluginBillingExpr = map[string]string{
+		pluginKey + "::seedance-2-0": price, pluginKey + "::" + id25: price, pluginKey + "::" + later: price,
+		pluginKey + "::seedance-2-0-fast": price, pluginKey + "::" + flash: price, pluginKey + "::" + wrong: price,
+	}
 	engine := gin.New()
 	group := "test"
 	limits := map[string]bool{id20: true}
@@ -80,6 +87,12 @@ func TestArkModelsShowsOnlyPricedAuthorizedVideoVersions(t *testing.T) {
 	catalog := get()
 	assert.Contains(t, catalog, id20)
 	assert.Contains(t, catalog, id25)
+	assert.Contains(t, catalog, fast)
+	assert.Contains(t, catalog, flash)
+	assert.NotContains(t, catalog, mini)
+	assert.NotContains(t, catalog, wrong)
+	cfg.PluginBillingExpr[pluginKey+"::"+mini] = price
+	assert.Contains(t, get(), mini)
 	assert.NotContains(t, catalog, later)
 	assert.NotContains(t, catalog, `"id":"seedance-2-0"`)
 

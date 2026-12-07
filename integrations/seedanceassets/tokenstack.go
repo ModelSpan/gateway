@@ -11,7 +11,10 @@ import (
 	"github.com/QuantumNous/new-api/common"
 )
 
-var tokenStackReferenceImageLimits = map[string]int{"seedance-2-0": 9, "seedance-2-5": 30}
+var tokenStackReferenceImageLimits = map[string]int{
+	"seedance-2-0": 9, "seedance-2-0-fast": 9, "seedance-2-0-mini": 9,
+	"seedance-2-5": 30, "seedance-2-5-flash": 10,
+}
 
 type tokenStackClient struct {
 	baseURL string

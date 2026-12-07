@@ -136,20 +136,37 @@ func syncOrder(db *gorm.DB, o *order) (*model.Task, error) {
 	return &task, nil
 }
 
-var versionedModel = regexp.MustCompile(`^doubao-(seedance-2-[05])-[0-9]{6}$`)
+var versionedModel = regexp.MustCompile(`^doubao-(seedance-[a-z0-9-]+)-[0-9]{6}$`)
 
-func IsOfficialModel(name string) bool { return versionedModel.MatchString(name) }
+func IsOfficialModel(name string) bool {
+	return strings.HasPrefix(name, "doubao-") && ModelFamily(name) != ""
+}
 
 // ModelFamily selects the protocol capabilities only. Channel routing and
 // pricing always use the model ID requested by the customer.
 func ModelFamily(name string) string {
-	if name == "seedance-2-0" || name == "seedance-2-5" {
+	if strings.HasPrefix(name, "doubao-") {
+		match := versionedModel.FindStringSubmatch(name)
+		if match == nil {
+			return ""
+		}
+		name = match[1]
+	}
+	switch name {
+	case "seedance-2-0", "seedance-2-0-fast", "seedance-2-0-mini", "seedance-2-5", "seedance-2-5-flash":
 		return name
 	}
-	if match := versionedModel.FindStringSubmatch(name); match != nil {
-		return match[1]
-	}
 	return ""
+}
+
+// A channel may map a public model to the provider's deployment ID. A named
+// Seedance target must still represent the same variant as the public model.
+func compatibleModelTarget(public, target string) bool {
+	folded := strings.ToLower(target)
+	if strings.HasPrefix(folded, "doubao-seedance-") || strings.HasPrefix(folded, "seedance-") {
+		return ModelFamily(target) == ModelFamily(public)
+	}
+	return true
 }
 
 func validKey(key string) bool {

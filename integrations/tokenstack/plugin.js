@@ -2,12 +2,23 @@ const providerTaskPath = "/api/v1/private/sd2/generations/tasks";
 const arkOrigin = "https://ark.cn-beijing.volces.com";
 const arkTaskPath = "/api/v3/contents/generations/tasks";
 const checkedImages = "X-Modelspan-Metered-Images";
-const pixels20 = { "480p": 428544, "720p": 921600, "1080p": 2073600 };
-const pixels25 = { ...pixels20, "480p": 409920, "4k": 3840 * 2160 };
+const pixels20Low = { "480p": 864 * 496, "720p": 1280 * 720 };
+const pixels25Low = { ...pixels20Low, "480p": 854 * 480 };
+const series20 = { series: "2.0", maxSeconds: 15, defaultSeconds: 4, maxImages: 9, maxAudio: 3 };
+const series25 = { series: "2.5", maxSeconds: 30, defaultSeconds: 5 };
 const models = {
-  "seedance-2-0": { maxSeconds: 15, defaultSeconds: 4, maxImages: 9, pixels: pixels20 },
-  "seedance-2-5": { maxSeconds: 30, defaultSeconds: 5, maxImages: 30, pixels: pixels25 },
+  "seedance-2-0": { ...series20, pixels: { ...pixels20Low, "1080p": 1920 * 1080 } },
+  "seedance-2-0-fast": { ...series20, pixels: pixels20Low },
+  "seedance-2-0-mini": { ...series20, pixels: pixels20Low },
+  "seedance-2-5": { ...series25, maxImages: 30, maxAudio: 10, supportsDraft: true,
+    pixels: { ...pixels25Low, "1080p": 1920 * 1080, "4k": 3840 * 2160 } },
+  "seedance-2-5-flash": { ...series25, maxImages: 10, maxAudio: 5, pixels: pixels25Low },
 };
+// The pricing editor looks up exact public IDs. Channel mappings separately
+// choose which model name is sent with a generation request.
+const officialVariantIDs = [
+  "doubao-seedance-2-0-fast-260128", "doubao-seedance-2-0-mini-260615", "doubao-seedance-2-5-flash-261115",
+];
 const statuses = { queued: "QUEUED", running: "IN_PROGRESS", succeeded: "SUCCESS", failed: "FAILURE", cancelled: "FAILURE", expired: "FAILURE" };
 const optionFields = ["ratio", "seed", "generate_audio", "watermark", "draft"];
 const arkOptions = [...optionFields, "return_last_frame", "output_format", "execution_expires_after",
@@ -30,24 +41,28 @@ export const meta = {
   apiVersion: 1,
   key: "seedance-metered",
   name: "Seedance Video",
-  version: "1.4.0",
+  version: "1.5.0",
   description: {
     en: "Seedance text and reference-image video with token billing",
     zh: "支持文生视频、参考图和按 token 计费的 Seedance 视频生成",
   },
   author: { name: "ModelSpan" },
   baseUrl: "https://corp.tokenstack.cc",
-  models: Object.keys(models),
+  models: [...Object.keys(models), ...officialVariantIDs],
   fetchMode: "per_task",
   protocols: ["openai_video"],
-  usageSchema: usageSchema(pixels25),
+  usageSchema: usageSchema(models["seedance-2-5"].pixels),
   usageExamples: [example720p, { label: "4K · 4s", facts: { tokens: 785700, resolution: "4k" } }],
-  usageProfiles: [{ models: ["seedance-2-0"], schema: usageSchema(pixels20), examples: [example720p] }],
+  usageProfiles: [
+    { models: ["seedance-2-0"], schema: usageSchema(models["seedance-2-0"].pixels), examples: [example720p] },
+    { models: ["seedance-2-0-fast", "seedance-2-0-mini", "seedance-2-5-flash", ...officialVariantIDs],
+      schema: usageSchema(pixels20Low), examples: [example720p] },
+  ],
 };
 
 function modelSpec(model) {
   if (Object.prototype.hasOwnProperty.call(models, model)) return models[model];
-  const match = /^doubao-(seedance-2-[05])-[0-9]{6}$/.exec(model);
+  const match = /^doubao-(seedance-2-[05](?:-fast|-mini|-flash)?)-[0-9]{6}$/.exec(model);
   return match ? models[match[1]] : undefined;
 }
 
@@ -145,8 +160,8 @@ function inspectContent(content, spec) {
         throw new Error("Unsupported video content type");
     }
   }
-  const is25 = spec === models["seedance-2-5"];
-  if (imageCount > spec.maxImages || audioCount > (is25 ? 10 : 3)) throw new Error("Too many reference media items");
+  const is25 = spec.series === "2.5";
+  if (imageCount > spec.maxImages || audioCount > spec.maxAudio) throw new Error("Too many reference media items");
   if (!is25 && audioCount && !imageCount) throw new Error("Include a reference image with audio on this model");
   const frames = roles.filter((role) => role === "first_frame" || role === "last_frame");
   if (frames.length && (frames.length !== media.length || new Set(frames).size !== frames.length ||
@@ -174,7 +189,7 @@ function normalizeRequest(request, spec) {
     throw new Error("seed must be an integer between -1 and 2147483647");
   }
   if (request.ratio !== undefined && !ratios.includes(request.ratio)) throw new Error("Unsupported video ratio");
-  const is25 = spec === models["seedance-2-5"];
+  const is25 = spec.series === "2.5";
   if (request.output_format !== undefined && (!is25 || !["mp4", "mov"].includes(request.output_format))) {
     throw new Error("output_format must be mp4 or mov on Seedance 2.5");
   }
@@ -207,7 +222,7 @@ function normalizeRequest(request, spec) {
   if (is25 && hasFrames && request.ratio !== undefined && request.ratio !== "adaptive") {
     throw new Error("Use adaptive ratio for first or last frames on this model");
   }
-  if ((request.draft === true || draftID) && !is25) throw new Error("Draft generation requires Seedance 2.5");
+  if ((request.draft === true || draftID) && !spec.supportsDraft) throw new Error("Draft generation requires Seedance 2.5 Standard");
   if (draftID && !onlyFields(request, ["model", "content", "watermark", "resolution", "output_format",
       "return_last_frame", "execution_expires_after"])) {
     throw new Error("A final video inherits its generation parameters from the draft");

@@ -44,7 +44,7 @@ func Models(c *gin.Context) {
 		// A malformed route cannot hide a valid route to the same public ID.
 		info := relaycommon.RelayInfo{OriginModelName: id, ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: id}}
 		common.SetContextKey(mappingContext, constant.ContextKeyChannelModelMapping, route.GetModelMapping())
-		if err := helper.ModelMappedHelper(mappingContext, &info, nil); err != nil {
+		if err := helper.ModelMappedHelper(mappingContext, &info, nil); err != nil || !compatibleModelTarget(id, info.UpstreamModelName) {
 			continue
 		}
 		expr, overridden, priced := billing_setting.ResolveTaskBillingExpr(pluginKey, id, info.UpstreamModelName)

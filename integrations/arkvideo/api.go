@@ -310,8 +310,8 @@ func submitVideo(c *gin.Context, format string) {
 		}
 	}
 	// The official API supports sample creation on the 2.5 standard model.
-	if family == "seedance-2-0" && string(body["draft"]) == "true" {
-		reject(c, 400, "InvalidParameter", "Draft generation requires Seedance 2.5.")
+	if family != "seedance-2-5" && string(body["draft"]) == "true" {
+		reject(c, 400, "InvalidParameter", "Draft generation requires Seedance 2.5 Standard.")
 		return
 	}
 	key := c.GetHeader("Idempotency-Key")

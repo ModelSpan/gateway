@@ -87,12 +87,15 @@ func officialSnapshot(task *model.Task, id string) (map[string]any, error) {
 	}
 	status := taskStatus(task.Status, data.Status, false)
 	name := TaskModel(task)
-	expected := task.Properties.UpstreamModelName
-	if expected == "" {
-		expected = task.Properties.OriginModelName
+	expected := task.Properties.OriginModelName
+	target := task.Properties.UpstreamModelName
+	if !compatibleModelTarget(expected, target) {
+		return nil, errors.New("selected video model does not match the requested model")
 	}
-	if IsOfficialModel(data.Model) && ModelFamily(expected) != "" &&
-		(ModelFamily(expected) != ModelFamily(data.Model) || IsOfficialModel(expected) && expected != data.Model) {
+	if IsOfficialModel(target) {
+		expected = target
+	}
+	if !compatibleModelTarget(expected, data.Model) || IsOfficialModel(data.Model) && IsOfficialModel(expected) && expected != data.Model {
 		return nil, errors.New("official video receipt model does not match the selected model")
 	}
 	if name == "" {

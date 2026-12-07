@@ -1,15 +1,16 @@
 # ModelSpan Seedance 视频 API
 
-**Seedance 2.0 标准版和 Seedance 2.5 标准版均支持火山方舟原生接口和 ModelSpan 通用视频接口。** 使用方舟 SDK 时填写方舟模型 ID，通过 `/v1/videos` 创建任务时填写通用模型 ID。
+下表中的模型均支持火山方舟原生接口和 ModelSpan 通用视频接口。使用方舟 SDK 或 `/api/v3/contents/generations/tasks` 时填写方舟模型 ID，使用 `/v1/videos` 时填写通用模型 ID。
 
 | 模型 | 火山方舟原生模型 ID | ModelSpan 通用模型 ID |
 | --- | --- | --- |
 | Seedance 2.0 标准版 | `doubao-seedance-2-0-260128` | `seedance-2-0` |
+| Seedance 2.0 Fast | `doubao-seedance-2-0-fast-260128` | `seedance-2-0-fast` |
+| Seedance 2.0 Mini | `doubao-seedance-2-0-mini-260615` | `seedance-2-0-mini` |
 | Seedance 2.5 标准版 | `doubao-seedance-2-5-260628` | `seedance-2-5` |
+| Seedance 2.5 Flash | `doubao-seedance-2-5-flash-261115` | `seedance-2-5-flash` |
 
 用当前 API Key 调用 `GET /api/v3/models`，可从 `data[].id` 获取可用的方舟模型 ID。
-
-Seedance 2.0 Fast、2.0 Mini 和 2.5 Flash 暂未开放。
 
 | 接入协议 | 创建任务 | 返回的任务号 | 完成状态 | 成片地址 |
 | --- | --- | --- | --- | --- |
@@ -26,12 +27,15 @@ export MODELSPAN_API_KEY="替换为你的完整 API Key"
 export REFERENCE_IMAGE_URL="https://cdn.translate.alibaba.com/r/wanx-demo-1.png"
 ```
 
-| 模型 | 输出分辨率 | 指定时长 |
-| --- | --- | --- |
-| Seedance 2.0 标准版 | `480p`、`720p`、`1080p` | 4–15 秒 |
-| Seedance 2.5 标准版 | `480p`、`720p`、`1080p`、`4k` | 4–30 秒 |
+| 模型 | 输出分辨率 | 指定时长 | 参考图上限 | 参考音频上限 |
+| --- | --- | --- | --- | --- |
+| Seedance 2.0 标准版 | `480p`、`720p`、`1080p` | 4–15 秒 | 9 张 | 3 段 |
+| Seedance 2.0 Fast | `480p`、`720p` | 4–15 秒 | 9 张 | 3 段 |
+| Seedance 2.0 Mini | `480p`、`720p` | 4–15 秒 | 9 张 | 3 段 |
+| Seedance 2.5 标准版 | `480p`、`720p`、`1080p`、`4k` | 4–30 秒 | 30 张 | 10 段 |
+| Seedance 2.5 Flash | `480p`、`720p` | 4–30 秒 | 10 张 | 5 段 |
 
-火山方舟原生接口另支持 `duration: -1`，由模型选择时长。当前支持公网参考图，参考视频输入暂未开放。
+火山方舟原生接口另支持 `duration: -1`，由模型选择时长。所有模型均可使用公网 HTTPS 参考图。Mini 的参考图请直接传公网 URL。参考音频使用方舟原生接口提交。参考视频输入暂未开放。
 
 ## 火山方舟原生接口
 
@@ -89,14 +93,14 @@ print(job.id)
 | `generate_audio`、`watermark` | boolean | 分别控制生成音轨和添加画面水印。 |
 | `callback_url` | string | 接收任务状态通知的公网 HTTPS 地址。 |
 | `return_last_frame` | boolean | 传 `true` 请求末帧。生成末帧后，查询响应会包含 `content.last_frame_url`。 |
-| `draft`、`output_format` | boolean、string | 2.5 支持 480p 样片。2.5 的输出格式可选 `mp4` 或 `mov`。 |
+| `draft`、`output_format` | boolean、string | 仅 2.5 标准版支持 480p 样片。2.5 标准版和 Flash 的输出格式可选 `mp4` 或 `mov`。 |
 | `execution_expires_after`、`priority` | integer | 分别为任务执行时限（3600–259200 秒）和优先级（0–9）。 |
 | `service_tier` | string | `default` 或 `flex`。 |
 | `safety_identifier`、`tools` | string、array | 安全标识限 1–64 个可打印 ASCII 字符。工具支持 `[{"type":"web_search"}]`。 |
 
-**参考音频**　使用 `{"type":"audio_url","audio_url":{"url":"…"},"role":"reference_audio"}`。2.0 每单最多 9 张图和 3 段音频，使用音频时需同时提供参考图。2.5 最多 30 张图和 10 段音频，图像或音频参考可指定 `omni_reference_task_type: "reference"`。
+**参考音频**　使用 `{"type":"audio_url","audio_url":{"url":"…"},"role":"reference_audio"}`。2.0 系列使用音频时需同时提供参考图。2.5 标准版和 Flash 可单独使用参考音频。图像或音频参考任务使用 2.5 系列时可指定 `omni_reference_task_type: "reference"`。
 
-**2.5 样片**　创建时传 `draft: true`，样片分辨率为 `480p`。样片成功后，使用相同模型再次创建任务，`content` 只传 `[{"type":"draft_task","draft_task":{"id":"cgt-<样片任务号>"}}]`。正式片继承样片生成参数，输出 `1080p`。
+**2.5 标准版样片**　创建时传 `draft: true`，样片分辨率为 `480p`。样片成功后，使用相同模型再次创建任务，`content` 只传 `[{"type":"draft_task","draft_task":{"id":"cgt-<样片任务号>"}}]`。正式片继承样片生成参数，输出 `1080p`。
 
 #### 创建成功响应
 
@@ -227,7 +231,7 @@ HTTP 错误正文包含 `error.code` 和 `error.message`。例如，查询 7 天
 
 ### 查询可用模型
 
-`GET /v1/models` 返回当前密钥可调用的模型。Seedance 标准版在本接口使用 `seedance-2-0`、`seedance-2-5`。
+`GET /v1/models` 返回当前密钥可调用的模型。创建任务时填写文首表格中的 ModelSpan 通用模型 ID。
 
 ```bash
 curl --fail-with-body -sS "$MODELSPAN_ORIGIN/v1/models" \
@@ -267,14 +271,14 @@ VIDEO_ID=$(jq -er '.id' video-created.json)
 | --- | --- | --- |
 | `model` | string，必填 | 当前密钥可用的模型 ID。 |
 | `prompt` | string，必填 | 非空提示词，最多 4000 个字符。 |
-| `image_urls` | string[] | 每项为公网 HTTPS 图片地址或已就绪的 ModelSpan 素材 URI。纯文本生成时省略。2.0 最多 9 张，2.5 最多 30 张。各项均作参考图，图片顺序不指定首尾帧。指定开头和结尾请用[方舟首尾帧示例](#用两张图指定首尾帧)。 |
+| `image_urls` | string[] | 每项填写公网 HTTPS 图片地址，纯文本生成时省略。除 Mini 外，也可使用已就绪且与该模型兼容的 ModelSpan 素材 URI。每单图片数量见[模型规格表](#鉴权与模型)。图片顺序不指定首尾帧。指定开头和结尾请用[方舟首尾帧示例](#用两张图指定首尾帧)。 |
 | `seconds` | integer | 2.0 支持 4–15 秒，默认 4 秒。2.5 支持 4–30 秒，默认 5 秒。`duration` 与 `seconds` 同义，同时传入时取值须相等。 |
-| `resolution` | string | 默认 `480p`。可选 `480p`、`720p`、`1080p`。2.5 还支持 `4k`。 |
+| `resolution` | string | 默认 `480p`。Fast、Mini 和 Flash 最高支持 `720p`，标准版的可选值见[模型规格表](#鉴权与模型)。 |
 | `ratio` | string | `adaptive`、`21:9`、`16:9`、`4:3`、`1:1`、`3:4`、`9:16`。 |
 | `seed` | integer | 随机种子，取值范围 −1 至 2147483647。 |
 | `generate_audio`、`watermark` | boolean | 分别控制是否生成音轨、是否添加水印。 |
 | `callback_url` | string | 接收任务状态通知的公网 HTTPS 地址。回调使用本接口的 `task_…` 编号。 |
-| `draft` | boolean | 2.5 可传 `true` 创建 480p 样片。 |
+| `draft` | boolean | 仅 2.5 标准版可传 `true` 创建 480p 样片。 |
 | `n` | integer | 单次请求生成一个视频。可省略，传入时取 `1`。 |
 
 ### 查询任务与下载成片

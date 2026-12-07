@@ -363,6 +363,74 @@ func TestModelSpanDraftToFinalThroughPublicVideoAPIs(t *testing.T) {
 		assert.Equal(t, 2, submits)
 	}
 
+	t.Run("variants route by official ID and customer alias", func(t *testing.T) {
+		for key, path := range map[string]string{"doubao": "../plugins/tasks/doubao/plugin.js", "ruty-video": "../integrations/ruty/plugin.js"} {
+			if _, installed := jsplugin.DefaultRegistry.Get(key); !installed {
+				source, err := os.ReadFile(path)
+				require.NoError(t, err)
+				registerRelayPlugin(t, string(source))
+			}
+		}
+		for i, id := range []string{"doubao-seedance-2-0-fast-260128", "doubao-seedance-2-0-mini-260615", "doubao-seedance-2-5-flash-261115"} {
+			short := arkvideo.ModelFamily(id)
+			require.NotEmpty(t, short)
+			channel := h.pluginChannel("seedance-metered", "variant-account")
+			channel.Models = short + "," + id
+			channel.ModelMapping = common.GetPointer(fmt.Sprintf(`{%q:%q}`, short, id))
+			h.install(t, channel)
+			library := h.pluginChannel("seedance-metered", "library-account")
+			library.Models = "seedance-2-5"
+			require.NoError(t, library.Insert())
+			model.InitChannelCache()
+			t.Setenv("MODELSPAN_TOKENSTACK_ASSET_CHANNEL", fmt.Sprint(library.Id))
+			const price = `u("tokens") / 1000000`
+			require.NoError(t, model.ValidateModelPricing(id, model.PricingValues{
+				billing_setting.PluginBillingExprOption: map[string]any{"seedance-metered": price},
+			}))
+			setExpr(fmt.Sprintf(`{%q:%q}`, "seedance-metered::"+id, price))
+			h.upstream.reset()
+			cgt := fmt.Sprintf("cgt-20261207120001-variant%d", i)
+			const image = "https://media.example.org/ref.png"
+			h.upstream.respond = func(w http.ResponseWriter, _ int, req capturedRequest) {
+				w.Header().Set("Content-Type", "application/json")
+				assert.Equal(t, "Bearer variant-account", req.Header.Get("Authorization"))
+				var body struct {
+					Model   string
+					Content []struct {
+						Image struct{ URL string } `json:"image_url"`
+					}
+				}
+				if !assert.NoError(t, common.UnmarshalJsonStr(req.Body, &body)) || !assert.Equal(t, id, body.Model) || !assert.NotEmpty(t, body.Content) {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				last := body.Content[len(body.Content)-1]
+				if strings.Contains(req.Body, "Text only") {
+					assert.Len(t, body.Content, 1)
+					assert.Empty(t, last.Image.URL)
+				} else {
+					assert.Equal(t, image, last.Image.URL)
+				}
+				_, _ = fmt.Fprintf(w, `{"id":%q}`, cgt)
+			}
+			ark := fmt.Sprintf(`{"model":%q,"content":[{"type":"image_url","role":"reference_image","image_url":{"url":%q}}],"duration":4,"resolution":"480p"}`, id, image)
+			r := send(http.MethodPost, arkvideo.Path, ark, relayTestToken)
+			require.Equal(t, http.StatusOK, r.Code, r.Body.String())
+			assert.JSONEq(t, fmt.Sprintf(`{"id":%q}`, cgt), r.Body.String())
+			general := fmt.Sprintf(`{"model":%q,"prompt":"Moving leaf","image_urls":[%q],"seconds":4,"resolution":"480p"}`, short, image)
+			r = send(http.MethodPost, "/v1/videos", general, relayTestToken)
+			require.Equal(t, http.StatusOK, r.Code, r.Body.String())
+			var receipt ack
+			require.NoError(t, common.Unmarshal(r.Body.Bytes(), &receipt))
+			assert.True(t, strings.HasPrefix(receipt.ID, "task_"), receipt.ID)
+			if short == "seedance-2-0-mini" {
+				textOnly := fmt.Sprintf(`{"model":%q,"prompt":"Text only","seconds":4,"resolution":"480p"}`, short)
+				r = send(http.MethodPost, "/v1/videos", textOnly, relayTestToken)
+				require.Equal(t, http.StatusOK, r.Code, r.Body.String())
+			}
+		}
+	})
+
 	t.Run("same family versions retain separate targets and permissions", func(t *testing.T) {
 		const old = "doubao-seedance-2-5-270101"
 		const current = "doubao-seedance-2-5-270202"

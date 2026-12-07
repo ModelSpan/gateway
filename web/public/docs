@@ -106,7 +106,7 @@
 <span class="bookmark" id="quickstart" aria-hidden="true"></span>
 <span class="bookmark" id="quickstart-title" aria-hidden="true"></span>
 <h1 id="modelspan-seedance-视频-api">ModelSpan Seedance 视频 API</h1>
-<p><strong>Seedance 2.0 标准版和 Seedance 2.5 标准版均支持火山方舟原生接口和 ModelSpan 通用视频接口。</strong> 使用方舟 SDK 时填写方舟模型 ID，通过 <code>/v1/videos</code> 创建任务时填写通用模型 ID。</p>
+<p>下表中的模型均支持火山方舟原生接口和 ModelSpan 通用视频接口。使用方舟 SDK 或 <code>/api/v3/contents/generations/tasks</code> 时填写方舟模型 ID，使用 <code>/v1/videos</code> 时填写通用模型 ID。</p>
 <div class="table-scroll" tabindex="0"><table>
 <thead>
 <tr>
@@ -121,14 +121,28 @@
 <td><code>seedance-2-0</code></td>
 </tr>
 <tr>
+<td>Seedance 2.0 Fast</td>
+<td><code>doubao-seedance-2-0-fast-260128</code></td>
+<td><code>seedance-2-0-fast</code></td>
+</tr>
+<tr>
+<td>Seedance 2.0 Mini</td>
+<td><code>doubao-seedance-2-0-mini-260615</code></td>
+<td><code>seedance-2-0-mini</code></td>
+</tr>
+<tr>
 <td>Seedance 2.5 标准版</td>
 <td><code>doubao-seedance-2-5-260628</code></td>
 <td><code>seedance-2-5</code></td>
 </tr>
+<tr>
+<td>Seedance 2.5 Flash</td>
+<td><code>doubao-seedance-2-5-flash-261115</code></td>
+<td><code>seedance-2-5-flash</code></td>
+</tr>
 </tbody></table>
 </div>
 <p id="模型">用当前 API Key 调用 <code>GET /api/v3/models</code>，可从 <code>data[].id</code> 获取可用的方舟模型 ID。</p>
-<p>Seedance 2.0 Fast、2.0 Mini 和 2.5 Flash 暂未开放。</p>
 <div class="table-scroll" tabindex="0"><table>
 <thead>
 <tr>
@@ -176,21 +190,48 @@ export REFERENCE_IMAGE_URL=&quot;https://cdn.translate.alibaba.com/r/wanx-demo-1
 <th scope="col">模型</th>
 <th scope="col">输出分辨率</th>
 <th scope="col">指定时长</th>
+<th scope="col">参考图上限</th>
+<th scope="col">参考音频上限</th>
 </tr>
 </thead>
 <tbody><tr>
 <td>Seedance 2.0 标准版</td>
 <td><code>480p</code>、<code>720p</code>、<code>1080p</code></td>
 <td>4–15 秒</td>
+<td>9 张</td>
+<td>3 段</td>
+</tr>
+<tr>
+<td>Seedance 2.0 Fast</td>
+<td><code>480p</code>、<code>720p</code></td>
+<td>4–15 秒</td>
+<td>9 张</td>
+<td>3 段</td>
+</tr>
+<tr>
+<td>Seedance 2.0 Mini</td>
+<td><code>480p</code>、<code>720p</code></td>
+<td>4–15 秒</td>
+<td>9 张</td>
+<td>3 段</td>
 </tr>
 <tr>
 <td>Seedance 2.5 标准版</td>
 <td><code>480p</code>、<code>720p</code>、<code>1080p</code>、<code>4k</code></td>
 <td>4–30 秒</td>
+<td>30 张</td>
+<td>10 段</td>
+</tr>
+<tr>
+<td>Seedance 2.5 Flash</td>
+<td><code>480p</code>、<code>720p</code></td>
+<td>4–30 秒</td>
+<td>10 张</td>
+<td>5 段</td>
 </tr>
 </tbody></table>
 </div>
-<p>火山方舟原生接口另支持 <code>duration: -1</code>，由模型选择时长。当前支持公网参考图，参考视频输入暂未开放。</p>
+<p>火山方舟原生接口另支持 <code>duration: -1</code>，由模型选择时长。所有模型均可使用公网 HTTPS 参考图。Mini 的参考图请直接传公网 URL。参考音频使用方舟原生接口提交。参考视频输入暂未开放。</p>
 </section>
 <section>
 <span class="bookmark" id="ark" aria-hidden="true"></span>
@@ -286,7 +327,7 @@ print(job.id)
 <tr>
 <td><code>draft</code>、<code>output_format</code></td>
 <td>boolean、string</td>
-<td>2.5 支持 480p 样片。2.5 的输出格式可选 <code>mp4</code> 或 <code>mov</code>。</td>
+<td>仅 2.5 标准版支持 480p 样片。2.5 标准版和 Flash 的输出格式可选 <code>mp4</code> 或 <code>mov</code>。</td>
 </tr>
 <tr>
 <td><code>execution_expires_after</code>、<code>priority</code></td>
@@ -305,8 +346,8 @@ print(job.id)
 </tr>
 </tbody></table>
 </div>
-<p><strong>参考音频</strong>　使用 <code>{&quot;type&quot;:&quot;audio_url&quot;,&quot;audio_url&quot;:{&quot;url&quot;:&quot;…&quot;},&quot;role&quot;:&quot;reference_audio&quot;}</code>。2.0 每单最多 9 张图和 3 段音频，使用音频时需同时提供参考图。2.5 最多 30 张图和 10 段音频，图像或音频参考可指定 <code>omni_reference_task_type: &quot;reference&quot;</code>。</p>
-<p><strong>2.5 样片</strong>　创建时传 <code>draft: true</code>，样片分辨率为 <code>480p</code>。样片成功后，使用相同模型再次创建任务，<code>content</code> 只传 <code>[{&quot;type&quot;:&quot;draft_task&quot;,&quot;draft_task&quot;:{&quot;id&quot;:&quot;cgt-&lt;样片任务号&gt;&quot;}}]</code>。正式片继承样片生成参数，输出 <code>1080p</code>。</p>
+<p><strong>参考音频</strong>　使用 <code>{&quot;type&quot;:&quot;audio_url&quot;,&quot;audio_url&quot;:{&quot;url&quot;:&quot;…&quot;},&quot;role&quot;:&quot;reference_audio&quot;}</code>。2.0 系列使用音频时需同时提供参考图。2.5 标准版和 Flash 可单独使用参考音频。图像或音频参考任务使用 2.5 系列时可指定 <code>omni_reference_task_type: &quot;reference&quot;</code>。</p>
+<p><strong>2.5 标准版样片</strong>　创建时传 <code>draft: true</code>，样片分辨率为 <code>480p</code>。样片成功后，使用相同模型再次创建任务，<code>content</code> 只传 <code>[{&quot;type&quot;:&quot;draft_task&quot;,&quot;draft_task&quot;:{&quot;id&quot;:&quot;cgt-&lt;样片任务号&gt;&quot;}}]</code>。正式片继承样片生成参数，输出 <code>1080p</code>。</p>
 <h4 id="创建成功响应">创建成功响应</h4>
 <p>HTTP 200。响应体只有 <code>id</code>。用这个方舟任务号<a href="#%E6%9F%A5%E8%AF%A2%E4%BB%BB%E5%8A%A1%E4%B8%8E%E4%B8%8B%E8%BD%BD%E5%8E%9F%E7%89%87">查询生成结果</a>或<a href="#%E6%8C%89%E4%BB%BB%E5%8A%A1%E6%9F%A5%E8%AF%A2%E8%B4%A6%E5%8D%95">查询账单</a>。</p>
 <figure><pre><code class="language-json">{&quot;id&quot;: &quot;cgt-&lt;任务号&gt;&quot;}
@@ -455,7 +496,7 @@ else:
 <h2 id="modelspan-通用视频接口">ModelSpan 通用视频接口</h2>
 <p>从 <code>POST /v1/videos</code> 创建任务，保存返回的 <code>task_…</code> 编号。查询成功后，成片地址在响应顶层的 <code>video_url</code>。以下命令在 Bash 中运行。</p>
 <h3 id="查询可用模型">查询可用模型</h3>
-<p><code>GET /v1/models</code> 返回当前密钥可调用的模型。Seedance 标准版在本接口使用 <code>seedance-2-0</code>、<code>seedance-2-5</code>。</p>
+<p><code>GET /v1/models</code> 返回当前密钥可调用的模型。创建任务时填写文首表格中的 ModelSpan 通用模型 ID。</p>
 <figure><pre><code class="language-bash">curl --fail-with-body -sS &quot;$MODELSPAN_ORIGIN/v1/models&quot; \
   -H &quot;Authorization: Bearer $MODELSPAN_API_KEY&quot; | jq -r &#39;.data[].id&#39;
 </code></pre></figure>
@@ -504,7 +545,7 @@ VIDEO_ID=$(jq -er &#39;.id&#39; video-created.json)
 <tr>
 <td><code>image_urls</code></td>
 <td>string[]</td>
-<td>每项为公网 HTTPS 图片地址或已就绪的 ModelSpan 素材 URI。纯文本生成时省略。2.0 最多 9 张，2.5 最多 30 张。各项均作参考图，图片顺序不指定首尾帧。指定开头和结尾请用<a href="#%E7%94%A8%E4%B8%A4%E5%BC%A0%E5%9B%BE%E6%8C%87%E5%AE%9A%E9%A6%96%E5%B0%BE%E5%B8%A7">方舟首尾帧示例</a>。</td>
+<td>每项填写公网 HTTPS 图片地址，纯文本生成时省略。除 Mini 外，也可使用已就绪且与该模型兼容的 ModelSpan 素材 URI。每单图片数量见<a href="#%E9%89%B4%E6%9D%83%E4%B8%8E%E6%A8%A1%E5%9E%8B">模型规格表</a>。图片顺序不指定首尾帧。指定开头和结尾请用<a href="#%E7%94%A8%E4%B8%A4%E5%BC%A0%E5%9B%BE%E6%8C%87%E5%AE%9A%E9%A6%96%E5%B0%BE%E5%B8%A7">方舟首尾帧示例</a>。</td>
 </tr>
 <tr>
 <td><code>seconds</code></td>
@@ -514,7 +555,7 @@ VIDEO_ID=$(jq -er &#39;.id&#39; video-created.json)
 <tr>
 <td><code>resolution</code></td>
 <td>string</td>
-<td>默认 <code>480p</code>。可选 <code>480p</code>、<code>720p</code>、<code>1080p</code>。2.5 还支持 <code>4k</code>。</td>
+<td>默认 <code>480p</code>。Fast、Mini 和 Flash 最高支持 <code>720p</code>，标准版的可选值见<a href="#%E9%89%B4%E6%9D%83%E4%B8%8E%E6%A8%A1%E5%9E%8B">模型规格表</a>。</td>
 </tr>
 <tr>
 <td><code>ratio</code></td>
@@ -539,7 +580,7 @@ VIDEO_ID=$(jq -er &#39;.id&#39; video-created.json)
 <tr>
 <td><code>draft</code></td>
 <td>boolean</td>
-<td>2.5 可传 <code>true</code> 创建 480p 样片。</td>
+<td>仅 2.5 标准版可传 <code>true</code> 创建 480p 样片。</td>
 </tr>
 <tr>
 <td><code>n</code></td>
