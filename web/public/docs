@@ -93,7 +93,7 @@
     </nav>
     <main>
       <h1>Seedance 视频生成 API</h1>
-      <p class="intro">通过火山方舟官方 SDK 使用 ModelSpan 提交 Seedance 任务、管理素材并下载火山原片。</p>
+      <p class="intro">通过火山方舟官方 SDK 向 ModelSpan 提交 Seedance 视频任务，用任务号查询进度并获取火山原片。</p>
       <div class="base">
         <small>API 域名</small>
         <code>https://tk12.karsop.cn</code>
@@ -116,7 +116,7 @@
 <td><code>Authorization: Bearer &lt;ModelSpan API Key&gt;</code></td>
 </tr>
 <tr>
-<td>素材 OpenAPI</td>
+<td>方舟素材 OpenAPI（暂未开放）</td>
 <td><code>https://tk12.karsop.cn/</code></td>
 <td>火山 V4 签名，地域 <code>cn-beijing</code>，服务 <code>ark</code></td>
 </tr>
@@ -288,6 +288,7 @@ for item in page.items:
 
       <section id="native-assets" aria-labelledby="native-assets-title">
         <h2 id="native-assets-title">方舟素材 OpenAPI</h2>
+<p class="note"><strong>暂未开放。</strong>下方示例供开放后使用。现在可以直接把公网 HTTPS 图片地址传入视频请求的 <code>content</code>。需要保存参考图时，可使用现有的 <a href="#assets">ModelSpan 素材库</a>。</p>
 <p>使用官方 OpenAPI 客户端，把 Endpoint 配成 <code>tk12.karsop.cn</code>。原始 HTTP 请求为 <code>POST /?Action=操作名&amp;Version=2024-01-01</code>，正文为 JSON。使用 ModelSpan 发放的 AK/SK 做 V4 签名，服务名为 <code>ark</code>，地域为 <code>cn-beijing</code>。可用同一视频 API Key 调用 <code>POST /v1/seedance/assets/credentials</code> 领取该 Key 对应的 <code>AccessKeyId</code> 和 <code>SecretAccessKey</code>。</p>
 <figure><pre><code class="language-bash">curl --fail-with-body -sS -X POST &quot;$MODELSPAN_ORIGIN/v1/seedance/assets/credentials&quot; \
   -H &quot;Authorization: Bearer $MODELSPAN_API_KEY&quot;
@@ -422,7 +423,7 @@ curl --fail-with-body -sS "$MODELSPAN_ORIGIN/v1/billing/usage/$VIDEO_ID" \
 
       <section id="legacy" aria-labelledby="legacy-title">
         <h2 id="legacy-title">兼容旧版接口</h2>
-        <p>已接入 OpenAI 兼容格式的应用，可继续使用 /v1/videos、原有短模型 ID 和原有素材 UUID。以下示例适用于这套接口。</p>
+        <p>已接入 OpenAI 兼容格式的应用，可继续使用 <code>/v1/videos</code>、原有短模型 ID 和原有素材 UUID。通过这个接口提交的历史订单，仍用创建时返回的 ID 调用 <code>GET /v1/videos/{id}</code> 查询。方舟接口的任务列表只包含通过方舟接口创建的订单。</p>
         <details><summary>查看 /v1 接口文档和旧版示例</summary>
       <section id="auth" aria-labelledby="auth-title">
         <h2 id="auth-title">鉴权与接入地址</h2>

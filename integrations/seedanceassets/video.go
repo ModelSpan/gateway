@@ -18,6 +18,8 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+const publicVideoRefs = "modelspan_public_video_references"
+
 // PrepareVideoReferences checks customer asset ownership before channel selection.
 func PrepareVideoReferences() gin.HandlerFunc {
 	return func(c *gin.Context) { configuredLibrary().prepareVideo(c) }
@@ -26,7 +28,7 @@ func PrepareVideoReferences() gin.HandlerFunc {
 func (l library) prepareVideo(c *gin.Context) {
 	c.Request.Header.Del(checkedImagesHeader)
 	c.Request.Header.Del(checkedStackImages)
-	if len(l.channelIDs) == 0 || !strings.HasPrefix(c.GetHeader("Content-Type"), "application/json") {
+	if !strings.HasPrefix(c.GetHeader("Content-Type"), "application/json") {
 		c.Next()
 		return
 	}
@@ -38,6 +40,10 @@ func (l library) prepareVideo(c *gin.Context) {
 	}
 	fields, err := common.ReadBodyJSONFields(storage, "image_urls", "content", "model")
 	if err != nil || (!fields[0].Exists() && (!fields[1].Exists() || arkvideo.ModelAlias(fields[2].String()) == "")) {
+		c.Next()
+		return
+	}
+	if len(l.channelIDs) == 0 && arkvideo.ModelAlias(fields[2].String()) == "" {
 		c.Next()
 		return
 	}
@@ -110,7 +116,6 @@ func (l library) prepareVideo(c *gin.Context) {
 		respondError(c, invalidReferenceCount(limit))
 		return
 	}
-	db := l.db.WithContext(c.Request.Context())
 	owner := c.GetInt("id")
 	var binding resource
 	for i, value := range images {
@@ -122,6 +127,11 @@ func (l library) prepareVideo(c *gin.Context) {
 			}
 			continue
 		}
+		if len(l.channelIDs) == 0 {
+			respondError(c, gorm.ErrRecordNotFound)
+			return
+		}
+		db := l.db.WithContext(c.Request.Context())
 		var row resource
 		var err error
 		kind := kindImage
@@ -157,11 +167,12 @@ func (l library) prepareVideo(c *gin.Context) {
 		images[i] = row.UpstreamURI
 	}
 	if binding.ID == "" {
-		// Public URLs don't carry an asset binding. Sign them for each eligible
-		// integration and let channel selection use its usual model rules.
+		// Public media can use any metered video channel. Bind the validated
+		// URLs to its credential after the ordinary distributor selects it.
+		c.Set(publicVideoRefs, images)
 		for _, id := range l.channelIDs {
 			channel, err := l.loadChannel(id)
-			if err == nil && (native && channel.pluginKey == tokenStackPlugin || channel.referenceLimits()[modelName] >= len(images)) {
+			if err == nil && channel.pluginKey == rutyPlugin && channel.referenceLimits()[modelName] >= len(images) {
 				channel.markImages(c, images)
 			}
 		}
@@ -259,8 +270,8 @@ func (a assetChannel) markImages(c *gin.Context, images []string) {
 	}
 }
 
-// LimitVideoSubmitRetries keeps retries with the selected integration. A
-// metered upstream cannot safely replay a create whose response was lost.
+// LimitVideoSubmitRetries authorizes validated public media for the selected
+// metered credential and prevents replaying a create whose response was lost.
 func LimitVideoSubmitRetries(c *gin.Context) {
 	settings, _ := common.GetContextKey(c, constant.ContextKeyChannelSetting)
 	channel, ok := settings.(kitdto.ChannelSettings)
@@ -273,6 +284,13 @@ func LimitVideoSubmitRetries(c *gin.Context) {
 		constraints.AddFilter(dto.ChannelFilter{Kind: dto.FilterTaskPluginIdentity, TaskPluginKey: rutyPlugin})
 		return
 	case tokenStackPlugin:
+		if refs := c.GetStringSlice(publicVideoRefs); len(refs) > 0 {
+			key := common.GetContextKeyString(c, constant.ContextKeyChannelKey)
+			if key != "" {
+				selected := assetChannel{pluginKey: tokenStackPlugin, accountHash: digest(key)}
+				selected.markImages(c, refs)
+			}
+		}
 	default:
 		return
 	}

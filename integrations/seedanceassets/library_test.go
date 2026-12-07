@@ -303,6 +303,59 @@ func TestReferenceImageLibrary(t *testing.T) {
 	assert.NotContains(t, response.Body.String(), `"mode"`)
 }
 
+// A reference URL is usable with only the video channel enabled. Private
+// library references still require a registered, customer-owned resource.
+func TestPublicReferenceWithoutAssetLibrary(t *testing.T) {
+	source, err := os.ReadFile("../tokenstack/plugin.js")
+	require.NoError(t, err)
+	plugin, err := pluginkit.CompilePlugin(string(source), pluginkit.Options{})
+	require.NoError(t, err)
+	const key = "selected-test-video-account"
+	engine := gin.New()
+	engine.Use(func(c *gin.Context) {
+		defer common.CleanupBodyStorage(c)
+		c.Next()
+	})
+	engine.POST("/v1/videos", library{}.prepareVideo, func(c *gin.Context) {
+		common.SetContextKey(c, constant.ContextKeyChannelId, 17)
+		common.SetContextKey(c, constant.ContextKeyChannelKey, key)
+		common.SetContextKey(c, constant.ContextKeyChannelSetting, kitdto.ChannelSettings{TaskPluginKey: tokenStackPlugin})
+		LimitVideoSubmitRetries(c)
+		var body map[string]any
+		require.NoError(t, common.UnmarshalBodyReusable(c, &body))
+		var result struct{ Body map[string]any }
+		driver := gin.H{"model": body["model"], "baseUrl": "https://video.example.com", "apiKey": key,
+			"requestBody": body, "requestHeaders": map[string]string{checkedStackImages: c.GetHeader(checkedStackImages)}}
+		if err := plugin.Engine.CallJSONInto(t.Context(), &result, "buildSubmitRequest", driver); err != nil {
+			c.Status(http.StatusBadRequest)
+			return
+		}
+		c.JSON(http.StatusOK, result.Body["content"])
+	})
+	const link = "https://media.example.com/leaf.png"
+	for _, tc := range []struct {
+		name, payload string
+		status        int
+	}{
+		{"Ark image", `{"model":"doubao-seedance-2-0-260128","content":[{"type":"image_url","role":"reference_image","image_url":{"url":"` + link + `"}}]}`, 200},
+		{"legacy image", `{"model":"seedance-2-0","prompt":"falling leaf","image_urls":["` + link + `"]}`, 200},
+		{"private URI", `{"model":"seedance-2-0","prompt":"falling leaf","image_urls":["asset://asset-20261207123456-abcde"]}`, 404},
+		{"invalid media", `{"model":"seedance-2-0","prompt":"falling leaf","image_urls":["https://localhost/leaf.png"]}`, 400},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest("POST", "/v1/videos", strings.NewReader(tc.payload))
+			r.Header.Set("Content-Type", "application/json")
+			r.Header.Set(checkedStackImages, "untrusted")
+			w := httptest.NewRecorder()
+			engine.ServeHTTP(w, r)
+			require.Equal(t, tc.status, w.Code)
+			if tc.status == 200 {
+				assert.Contains(t, w.Body.String(), link)
+			}
+		})
+	}
+}
+
 func TestTwoAssetChannels(t *testing.T) {
 	const rutyGroup = "181d507e-256b-481b-9c49-b6de4a925a17"
 	const rutyImage = "272d507e-256b-481b-9c49-b6de4a925a17"
