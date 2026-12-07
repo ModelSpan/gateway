@@ -166,13 +166,23 @@ func allowedChannelGroup(c *gin.Context, channel assetChannel, requestedModel st
 		groups = service.GetRequestAutoGroups(c, common.GetContextKeyString(c, constant.ContextKeyUserGroup))
 	}
 	for _, candidate := range groups {
-		for modelName := range channel.referenceLimits() {
-			if requestedModel != "" && requestedModel != modelName {
+		models := []string{requestedModel}
+		if requestedModel == "" {
+			if err := model.DB.WithContext(c.Request.Context()).Model(&model.Ability{}).
+				Where(map[string]any{"group": candidate, "channel_id": channel.id, "enabled": true}).
+				Pluck("model", &models).Error; err != nil {
+				return "", false
+			}
+		}
+		for _, name := range models {
+			family := name
+			if channel.pluginKey == tokenStackPlugin && arkvideo.IsOfficialModel(name) {
+				family = arkvideo.ModelFamily(name)
+			}
+			if channel.referenceLimits()[family] == 0 || limited && !middleware.TokenModelLimitAllows(allowed, name) {
 				continue
 			}
-			official := arkvideo.OfficialModel(modelName)
-			allowsOfficial := channel.pluginKey == tokenStackPlugin && official != "" && middleware.TokenModelLimitAllows(allowed, official)
-			if (!limited || allowsOfficial || middleware.TokenModelLimitAllows(allowed, modelName)) && model.IsChannelEnabledForGroupModel(candidate, modelName, channel.id) {
+			if model.IsChannelEnabledForGroupModel(candidate, name, channel.id) {
 				return candidate, true
 			}
 		}

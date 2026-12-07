@@ -96,9 +96,12 @@ func list(c *gin.Context) {
 	}
 	if modelName != "" {
 		source := jsonText("properties", "$.origin_model_name", "->>'origin_model_name'")
-		if alias := arkvideo.ModelAlias(modelName); alias != "" && alias != modelName {
+		if arkvideo.IsOfficialModel(modelName) {
 			path := jsonText("private_data", "$.execution.request_path", "#>>'{execution,request_path}'")
-			tasks = tasks.Where("("+source+" = ? OR ("+source+" = ? AND "+path+" = ?))", modelName, alias, arkvideo.Path)
+			mapped := jsonText("properties", "$.upstream_model_name", "->>'upstream_model_name'")
+			receipt := jsonText("data", "$.model", "->>'model'")
+			tasks = tasks.Where("("+source+" = ? OR ("+source+" = ? AND "+path+" = ? AND ("+mapped+" = ? OR "+receipt+" = ?)))",
+				modelName, arkvideo.ModelFamily(modelName), arkvideo.Path, modelName, modelName)
 		} else {
 			tasks = tasks.Where(source+" = ?", modelName)
 		}
@@ -225,7 +228,7 @@ func taskUsage(task model.Task, record postedUsage) usage {
 	}
 	if x := task.PrivateData.Execution; x != nil && x.RequestPath == arkvideo.Path {
 		item.TaskID = arkvideo.OfficialTaskID(&task)
-		if id := arkvideo.OfficialModel(item.Model); id != "" {
+		if id := arkvideo.TaskModel(&task); id != "" {
 			item.Model = id
 		}
 	}

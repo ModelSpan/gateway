@@ -264,12 +264,16 @@ func TestModelSpanDraftToFinalThroughPublicVideoAPIs(t *testing.T) {
 		ID     string `json:"id"`
 		Status string `json:"status"`
 	}
-	call := func(method, path, payload string) ack {
+	send := func(method, path, payload, key string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, strings.NewReader(payload))
-		req.Header.Set("Authorization", "Bearer "+relayTestToken)
+		req.Header.Set("Authorization", "Bearer "+key)
 		req.Header.Set("Content-Type", "application/json")
 		r := httptest.NewRecorder()
 		engine.ServeHTTP(r, req)
+		return r
+	}
+	call := func(method, path, payload string) ack {
+		r := send(method, path, payload, relayTestToken)
 		require.Equal(t, http.StatusOK, r.Code, r.Body.String())
 		var v ack
 		require.NoError(t, common.Unmarshal(r.Body.Bytes(), &v))
@@ -358,4 +362,98 @@ func TestModelSpanDraftToFinalThroughPublicVideoAPIs(t *testing.T) {
 		}
 		assert.Equal(t, 2, submits)
 	}
+
+	t.Run("same family versions retain separate targets and permissions", func(t *testing.T) {
+		const old = "doubao-seedance-2-5-270101"
+		const current = "doubao-seedance-2-5-270202"
+		const draftID = "cgt-20270101120000-owned"
+		const videoID = "cgt-20270202120000-new"
+		const remappedID = "cgt-20270202120001-moved"
+		const scopedKey = "currentversiontoken"
+		const price = `tier("video", u("tokens") / 1000000)`
+		prices, err := common.Marshal(map[string]string{"seedance-metered::" + old: price, "seedance-metered::" + current: price})
+		require.NoError(t, err)
+		setExpr(string(prices))
+		channel := h.pluginChannel("seedance-metered", "versions-account")
+		channel.Models = old + "," + current
+		channel.ModelMapping = common.GetPointer(fmt.Sprintf(`{"%s":"deployment-old","%s":"deployment-current"}`, old, current))
+		h.install(t, channel)
+		require.NoError(t, model.DB.Create(&model.Token{UserId: h.userID, Key: scopedKey, Status: common.TokenStatusEnabled,
+			ExpiredTime: -1, UnlimitedQuota: true, Group: "default", ModelLimitsEnabled: true, ModelLimits: current}).Error)
+		getModels := func(key string) []string {
+			r := send(http.MethodGet, "/api/v3/models", "", key)
+			require.Equal(t, 200, r.Code, r.Body.String())
+			var page struct{ Data []ack }
+			require.NoError(t, common.Unmarshal(r.Body.Bytes(), &page))
+			var ids []string
+			for _, item := range page.Data {
+				ids = append(ids, item.ID)
+			}
+			return ids
+		}
+		assert.ElementsMatch(t, []string{old, current}, getModels(relayTestToken))
+		assert.Equal(t, []string{current}, getModels(scopedKey))
+		h.upstream.reset()
+		h.upstream.respond = func(w http.ResponseWriter, _ int, req capturedRequest) {
+			w.Header().Set("Content-Type", "application/json")
+			if req.Method == http.MethodGet {
+				_, _ = fmt.Fprintf(w, `{"id":%q,"model":%q,"status":"succeeded","draft":true,"resolution":"480p","duration":4,"usage":{"total_tokens":1000,"completion_tokens":1000},"content":{"video_url":"https://ark-acg-cn-beijing.tos-cn-beijing.volces.com/draft.mp4"}}`, draftID, old)
+				return
+			}
+			var body struct{ Model string }
+			if !assert.NoError(t, common.UnmarshalJsonStr(req.Body, &body)) {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			id, ok := map[string]string{"deployment-old": draftID, "deployment-current": videoID, "deployment-replacement": remappedID}[body.Model]
+			if !assert.True(t, ok, "unexpected model sent upstream: %s", body.Model) {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			_, _ = fmt.Fprintf(w, `{"id":%q}`, id)
+		}
+		text := func(id string, draft bool) string {
+			return fmt.Sprintf(`{"model":%q,"content":[{"type":"text","text":"Bird"}],"draft":%t,"duration":4,"resolution":"480p"}`, id, draft)
+		}
+		r := send(http.MethodPost, arkvideo.Path, text(old, true), scopedKey)
+		require.Equal(t, http.StatusForbidden, r.Code, r.Body.String())
+		require.Equal(t, draftID, call(http.MethodPost, arkvideo.Path, text(old, true)).ID)
+		r = send(http.MethodPost, arkvideo.Path, text(current, false), scopedKey)
+		require.Equal(t, http.StatusOK, r.Code, r.Body.String())
+		assert.JSONEq(t, fmt.Sprintf(`{"id":%q}`, videoID), r.Body.String())
+		var draft model.Task
+		require.NoError(t, model.DB.Where("channel_id = ? AND action = ?", channel.Id, "draft").First(&draft).Error)
+		require.NoError(t, service.UpdateVideoTasks(t.Context(), draft.Platform, map[int][]string{channel.Id: {draftID}}, map[string]*model.Task{draftID: &draft}))
+		require.NoError(t, model.DB.First(&draft, draft.ID).Error)
+		require.Equal(t, model.TaskStatus(model.TaskStatusSuccess), draft.Status)
+
+		channel.Models = current
+		channel.ModelMapping = common.GetPointer(fmt.Sprintf(`{"%s":"deployment-replacement"}`, current))
+		require.NoError(t, channel.Update())
+		model.InitChannelCache()
+		assert.Equal(t, []string{current}, getModels(relayTestToken))
+		r = send(http.MethodPost, arkvideo.Path, text(current, false), scopedKey)
+		require.Equal(t, http.StatusOK, r.Code, r.Body.String())
+		assert.JSONEq(t, fmt.Sprintf(`{"id":%q}`, remappedID), r.Body.String())
+		h.upstream.reset()
+		r = send(http.MethodPost, arkvideo.Path, text(old, false), relayTestToken)
+		require.GreaterOrEqual(t, r.Code, 400, r.Body.String())
+
+		// The old model is now available only on another account. Neither the
+		// admin token pin nor the owned draft may revive it on its former route.
+		alternative := h.pluginChannel("seedance-metered", "other-account")
+		alternative.Models = old
+		alternative.ModelMapping = common.GetPointer(fmt.Sprintf(`{"%s":"deployment-old"}`, old))
+		require.NoError(t, alternative.Insert())
+		model.InitChannelCache()
+		require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", h.userID).Update("role", common.RoleAdminUser).Error)
+		adminPin := fmt.Sprintf("%s-%d", relayTestToken, channel.Id)
+		assert.Equal(t, []string{current}, getModels(adminPin))
+		r = send(http.MethodPost, arkvideo.Path, text(old, false), adminPin)
+		require.Equal(t, http.StatusNotFound, r.Code, r.Body.String())
+		final := fmt.Sprintf(`{"model":%q,"content":[{"type":"draft_task","draft_task":{"id":%q}}]}`, old, draftID)
+		r = send(http.MethodPost, arkvideo.Path, final, relayTestToken)
+		require.Equal(t, http.StatusNotFound, r.Code, r.Body.String())
+		assert.Empty(t, h.upstream.captured())
+	})
 }

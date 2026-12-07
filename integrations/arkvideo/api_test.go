@@ -112,10 +112,10 @@ func TestArkCreateQueryAndReplay(t *testing.T) {
 		assert.Equal(t, "/v1/videos", c.Request.URL.Path)
 		var normalized map[string]any
 		require.NoError(t, common.UnmarshalBodyReusable(c, &normalized))
-		assert.Equal(t, "seedance-2-5", normalized["model"])
+		assert.Equal(t, "doubao-seedance-2-5-260628", normalized["model"])
 		local := common.GetContextKeyString(c, constant.ContextKeyReservedTaskID)
 		require.NotEmpty(t, local)
-		task := model.Task{TaskID: local, UserId: user, Platform: pluginKey, Status: model.TaskStatusSuccess, Properties: model.Properties{OriginModelName: "seedance-2-5"}}
+		task := model.Task{TaskID: local, UserId: user, Platform: pluginKey, Status: model.TaskStatusSuccess, Properties: model.Properties{OriginModelName: normalized["model"].(string)}}
 		task.SetData(map[string]any{"id": "private", "volc_task_id": id, "model": "another model", "billing": map[string]any{"private_charge": 32}, "error": map[string]any{"message": "private detail"}, "resolution": "480p", "duration": 4, "updated_at": 123, "seed": 0, "generate_audio": false, "usage": map[string]any{"completion_tokens": 45000, "total_tokens": 45000, "wholesale_currency": "CNY"}, "content": map[string]any{"video_url": "https://ark-acg-cn-beijing.tos-cn-beijing.volces.com/videos/a.mp4?signed=1", "billing_report": "internal"}})
 		require.NoError(t, db.Create(&task).Error)
 		c.Header("X-Private", "sensitive")
@@ -212,14 +212,15 @@ func TestArkSDKReplayWithoutExtraHeaders(t *testing.T) {
 	engine.POST(Path, Envelope(), Submit(), func(c *gin.Context) {
 		submits++
 		projected, _ := common.GetContextKeyType[map[string]bool](c, constant.ContextKeyTokenModelLimit)
-		assert.True(t, projected["seedance-2-5"])
+		assert.True(t, projected[name])
+		assert.False(t, projected["seedance-2-5"])
 		assert.False(t, projected["seedance-2-0"])
 		var body map[string]any
 		require.NoError(t, common.UnmarshalBodyReusable(c, &body))
 		assert.Len(t, body, 2)
 		local := common.GetContextKeyString(c, constant.ContextKeyReservedTaskID)
 		task = model.Task{TaskID: local, UserId: 35, Platform: pluginKey, Status: model.TaskStatusSubmitted,
-			Properties: model.Properties{OriginModelName: "seedance-2-5"}}
+			Properties: model.Properties{OriginModelName: name}}
 		if submits == 1 {
 			require.NoError(t, db.Create(&task).Error)
 			disconnect() // The connection closed before Ark assigned its ID.

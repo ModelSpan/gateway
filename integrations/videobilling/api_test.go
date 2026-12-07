@@ -95,7 +95,7 @@ func TestVideoBilling(t *testing.T) {
 				Execution: &model.TaskExecutionSnapshot{RequestPath: fixture.path}, BillingContext: fixture.billing},
 		}
 		if fixture.path == arkvideo.Path {
-			task.Data = []byte(`{"volc_task_id":"cgt-20261207163706-abcde"}`)
+			task.Data = []byte(`{"volc_task_id":"cgt-20261207163706-abcde","model":"doubao-seedance-2-0-260128"}`)
 		}
 		require.NoError(t, db.Create(&task).Error)
 	}

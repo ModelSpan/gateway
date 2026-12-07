@@ -5,8 +5,8 @@ const checkedImages = "X-Modelspan-Metered-Images";
 const pixels20 = { "480p": 428544, "720p": 921600, "1080p": 2073600 };
 const pixels25 = { ...pixels20, "480p": 409920, "4k": 3840 * 2160 };
 const models = {
-  "seedance-2-0": { upstream: "doubao-seedance-2-0-260128", maxSeconds: 15, defaultSeconds: 4, maxImages: 9, pixels: pixels20 },
-  "seedance-2-5": { upstream: "doubao-seedance-2-5-260628", maxSeconds: 30, defaultSeconds: 5, maxImages: 30, pixels: pixels25 },
+  "seedance-2-0": { maxSeconds: 15, defaultSeconds: 4, maxImages: 9, pixels: pixels20 },
+  "seedance-2-5": { maxSeconds: 30, defaultSeconds: 5, maxImages: 30, pixels: pixels25 },
 };
 const statuses = { queued: "QUEUED", running: "IN_PROGRESS", succeeded: "SUCCESS", failed: "FAILURE", cancelled: "FAILURE", expired: "FAILURE" };
 const optionFields = ["ratio", "seed", "generate_audio", "watermark", "draft"];
@@ -30,7 +30,7 @@ export const meta = {
   apiVersion: 1,
   key: "seedance-metered",
   name: "Seedance Video",
-  version: "1.3.0",
+  version: "1.4.0",
   description: {
     en: "Seedance text and reference-image video with token billing",
     zh: "支持文生视频、参考图和按 token 计费的 Seedance 视频生成",
@@ -40,20 +40,15 @@ export const meta = {
   models: Object.keys(models),
   fetchMode: "per_task",
   protocols: ["openai_video"],
-  usageSchema: usageSchema(pixels20),
-  usageExamples: [example720p],
-  usageProfiles: [{
-    models: ["seedance-2-5"],
-    schema: usageSchema(pixels25),
-    examples: [example720p, { label: "4K · 4s", facts: { tokens: 785700, resolution: "4k" } }],
-  }],
+  usageSchema: usageSchema(pixels25),
+  usageExamples: [example720p, { label: "4K · 4s", facts: { tokens: 785700, resolution: "4k" } }],
+  usageProfiles: [{ models: ["seedance-2-0"], schema: usageSchema(pixels20), examples: [example720p] }],
 };
 
 function modelSpec(model) {
   if (Object.prototype.hasOwnProperty.call(models, model)) return models[model];
-  const mapped = Object.values(models).find((spec) => spec.upstream === model);
-  if (mapped) return mapped;
-  throw new Error("Unsupported video model");
+  const match = /^doubao-(seedance-2-[05])-[0-9]{6}$/.exec(model);
+  return match ? models[match[1]] : undefined;
 }
 
 function taskEndpoint(ctx) {
@@ -62,14 +57,12 @@ function taskEndpoint(ctx) {
 }
 
 function mappedModel(ctx) {
-  const model = ctx.upstreamModel || ctx.model;
-  // An endpoint ID has no model family in its name. The channel maps a public
-  // model to the administrator's endpoint on the official Ark origin.
-  if (ctx.baseUrl?.replace(/\/+$/, "") === arkOrigin && /^ep-[a-zA-Z0-9-]+$/.test(model)) {
-    return { spec: modelSpec(ctx.model), upstream: model };
-  }
-  const spec = modelSpec(model);
-  return { spec, upstream: spec.upstream };
+  const upstream = ctx.upstreamModel || ctx.model;
+  // Versioned names identify capabilities. An opaque deployment ID inherits
+  // them from the public model. The channel controls the exact outgoing ID.
+  const spec = modelSpec(upstream) || (!/^(?:doubao-)?seedance-/i.test(upstream) && modelSpec(ctx.model));
+  if (!spec) throw new Error("Unsupported video model");
+  return { spec, upstream };
 }
 
 function onlyFields(object, fields) {
@@ -252,8 +245,14 @@ export function buildSubmitRequest(ctx) {
   const body = { model: upstream, content, resolution };
   if (draftID) {
     const origin = ctx.originTasks?.find((task) => task.taskId === draftID);
+    const receipt = origin?.data?.model;
+    // A backend may report a concrete official version for a family or
+    // deployment ID. Keep explicit official versions distinct across remaps.
+    const expected = /^doubao-seedance-/.test(upstream) ? upstream : ctx.model;
+    const sameModel = !receipt || receipt === upstream || receipt === expected ||
+      (!/^doubao-seedance-/.test(expected) && modelSpec(receipt) === spec);
     if (!origin || origin.status !== "SUCCESS" || (origin.data?.draft !== true && origin.action !== "draft") ||
-        (origin.data?.model && origin.data.model !== spec.upstream && origin.data.model !== upstream) ||
+        !sameModel ||
         typeof origin.upstreamTaskId !== "string" || !/^[A-Za-z0-9_-]{1,96}$/.test(origin.upstreamTaskId)) {
       throw new Error("Use a successful draft belonging to this model and account");
     }
@@ -348,7 +347,7 @@ export const protocols = {
         throw new Error("Use a JSON video request");
       }
       const body = ctx.body.value;
-      const request = normalizeRequest(body, modelSpec(ctx.model));
+      const request = normalizeRequest(body, mappedModel(ctx).spec);
       const action = request.draftID ? "draft_final" : body.draft ? "draft" : request.media.length ? "reference" : "text_to_video";
       const intent = { kind: "submit", model: ctx.model, action, requestBody: body };
       if (request.draftID) intent.originTaskIds = [request.draftID];

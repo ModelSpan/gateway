@@ -37,6 +37,7 @@ func TestSeedanceProtocol(t *testing.T) {
 			"seed": 0, "generate_audio": false, "watermark": true,
 		})
 		ctx["baseUrl"] = "https://example.invalid"
+		ctx["upstreamModel"] = alias
 		v, err := call("buildSubmitRequest", ctx)
 		require.NoError(t, err)
 		assert.Equal(t, "https://example.invalid/api/v1/private/sd2/generations/tasks", v["url"])
@@ -60,8 +61,40 @@ func TestSeedanceProtocol(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, origin+"/api/v3/contents/generations/tasks/"+id, v["url"])
 		ctx["baseUrl"] = "https://ark.cn-beijing.volces.com.example.org"
-		_, err = call("buildSubmitRequest", ctx)
-		require.Error(t, err, "endpoint IDs must apply only on the exact Ark origin")
+		v, err = call("buildSubmitRequest", ctx)
+		require.NoError(t, err)
+		assert.Equal(t, "https://ark.cn-beijing.volces.com.example.org/api/v1/private/sd2/generations/tasks", v["url"])
+		assert.Equal(t, ctx["upstreamModel"], v["body"].(object)["model"])
+	})
+	t.Run("channel mapping controls the submitted ID and family limits", func(t *testing.T) {
+		const version = "doubao-seedance-2-5-270101"
+		schema, _ := plugin.Meta.UsageForModels("provider-deployment-v2", version)
+		assert.Contains(t, schema["resolution"].Enum, "4k")
+		schema, _ = plugin.Meta.UsageForModels("seedance-2-0", "client-video")
+		assert.NotContains(t, schema["resolution"].Enum, "4k")
+		for _, tc := range []struct{ public, mapped, sent string }{
+			{version, "", version},
+			{model, version, version},
+			{version, model, model},
+			{version, "provider-deployment-v2", "provider-deployment-v2"},
+			{"client-video", model, model},
+		} {
+			ctx := contextFor(object{"content": text, "resolution": "4k", "duration": 4})
+			ctx["model"], ctx["upstreamModel"] = tc.public, tc.mapped
+			v, err := call("buildSubmitRequest", ctx)
+			require.NoError(t, err, "%v", tc)
+			assert.Equal(t, tc.sent, v["body"].(object)["model"])
+			facts, err := call("extractUsage", ctx)
+			require.NoError(t, err)
+			assert.JSONEq(t, `{"tokens":785700,"resolution":"4k"}`, jsonText(t, facts))
+		}
+		ctx := contextFor(object{"content": text, "resolution": "4k", "duration": 4})
+		ctx["upstreamModel"] = "doubao-seedance-2-0-270101"
+		_, err := call("buildSubmitRequest", ctx)
+		require.ErrorContains(t, err, "Use 480p, 720p or 1080p")
+		ctx["upstreamModel"] = "doubao-seedance-2-5-flash-270101"
+		_, err = call("extractUsage", ctx)
+		require.ErrorContains(t, err, "Unsupported video model")
 	})
 	t.Run("versioned Ark model IDs and optional fields survive the relay", func(t *testing.T) {
 		ctx := contextFor(object{"content": text, "resolution": "4k", "duration": 4, "return_last_frame": false,
@@ -102,6 +135,7 @@ func TestSeedanceProtocol(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, []any{localID}, intent.(object)["originTaskIds"])
 		ctx := contextFor(body)
+		ctx["upstreamModel"] = alias
 		_, err = call("buildSubmitRequest", ctx)
 		require.ErrorContains(t, err, "successful draft")
 		ctx["originTasks"] = []any{object{"taskId": localID, "upstreamTaskId": "provider-id",
@@ -119,6 +153,9 @@ func TestSeedanceProtocol(t *testing.T) {
 		v, err = call("extractUsage", ctx)
 		require.NoError(t, err)
 		assert.JSONEq(t, `{"resolution":"1080p","tokens":196425}`, jsonText(t, v))
+		ctx["upstreamModel"] = "doubao-seedance-2-5-270101"
+		_, err = call("buildSubmitRequest", ctx)
+		require.ErrorContains(t, err, "successful draft")
 	})
 	t.Run("parameter errors rejected before billing", func(t *testing.T) {
 		for _, extra := range []object{

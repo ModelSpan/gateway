@@ -103,7 +103,7 @@ func customerTask(c *gin.Context) (*order, *model.Task, bool) {
 		reject(c, 503, "ServiceUnavailable", "The task could not be retrieved.")
 		return nil, nil, false
 	}
-	if !tokenAllows(c, task.Properties.OriginModelName) {
+	if !tokenAllows(c, task.Properties.OriginModelName) && !tokenAllows(c, TaskModel(task)) {
 		reject(c, 403, "AccessDenied", "This model is unavailable for this API key.")
 		return nil, nil, false
 	}
@@ -185,8 +185,8 @@ func List(c *gin.Context) {
 			return
 		}
 		task := &entry.Task
-		if !tokenAllows(c, task.Properties.OriginModelName) ||
-			filter.model != "" && filter.model != OfficialModel(task.Properties.OriginModelName) && filter.model != task.Properties.OriginModelName {
+		if !tokenAllows(c, task.Properties.OriginModelName) && !tokenAllows(c, TaskModel(task)) ||
+			filter.model != "" && filter.model != TaskModel(task) && filter.model != task.Properties.OriginModelName {
 			continue
 		}
 		id := OfficialTaskID(task)

@@ -545,7 +545,7 @@ func TestTwoAssetChannels(t *testing.T) {
 		Marker string `json:"new_marker"`
 	}
 	require.NoError(t, common.Unmarshal(newVideo.Body.Bytes(), &preflight))
-	driverCtx := map[string]any{"model": "seedance-2-5", "baseUrl": "https://corp.tokenstack.cc", "apiKey": "stack-credential",
+	driverCtx := map[string]any{"model": "seedance-2-5", "upstreamModel": "doubao-seedance-2-5-260628", "baseUrl": "https://corp.tokenstack.cc", "apiKey": "stack-credential",
 		"requestBody": preflight.Body, "requestHeaders": map[string]string{checkedStackImages: preflight.Marker}}
 	ctx := context.Background()
 	var submission struct {
@@ -688,8 +688,9 @@ func testArkAssetLifecycle(t *testing.T, mode string) {
 		require.NoError(t, db.AutoMigrate(&resource{}, &signatureUse{}, &model.Token{}, &model.User{}, &model.Channel{}, &model.Ability{}))
 	}
 	const chID = 991735
-	require.NoError(t, db.Where(model.Channel{Id: chID}).FirstOrCreate(&model.Channel{Id: chID, Status: common.ChannelStatusEnabled, Group: "default", Models: "seedance-2-5"}).Error)
+	require.NoError(t, db.Where(model.Channel{Id: chID}).Assign(model.Channel{Status: common.ChannelStatusEnabled, Group: "default", Models: "seedance-2-5,doubao-seedance-2-5-260628"}).FirstOrCreate(&model.Channel{Id: chID}).Error)
 	require.NoError(t, db.Where(model.Ability{Group: "default", Model: "seedance-2-5", ChannelId: chID}).FirstOrCreate(&model.Ability{Group: "default", Model: "seedance-2-5", ChannelId: chID, Enabled: true}).Error)
+	require.NoError(t, db.Where(model.Ability{Group: "default", Model: "doubao-seedance-2-5-260628", ChannelId: chID}).FirstOrCreate(&model.Ability{Group: "default", Model: "doubao-seedance-2-5-260628", ChannelId: chID, Enabled: true}).Error)
 	model.InitChannelCache()
 	seed := strings.ReplaceAll(common.GetUUID(), "-", "")
 	user := model.User{Username: "ark" + seed[:12], AffCode: seed[:5], Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default"}

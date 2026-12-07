@@ -61,8 +61,8 @@ func taskPluginProtocolHandlers(protocol, operation string) ([]gin.HandlerFunc, 
 func videoSubmitHandlers() []gin.HandlerFunc {
 	return []gin.HandlerFunc{
 		middleware.SystemPerformanceCheck(), seedanceassets.PrepareVideoReferences(),
-		middleware.RouteTaskPluginEndpoint(), middleware.TaskPluginEndpointOnly(middleware.ModelRequestRateLimit()),
-		middleware.PrepareTaskPluginEndpoint(), middleware.Distribute(),
+		arkvideo.RouteVideoEndpoint(middleware.RouteTaskPluginEndpoint()), middleware.TaskPluginEndpointOnly(middleware.ModelRequestRateLimit()),
+		middleware.PrepareTaskPluginEndpoint(), middleware.Distribute(), arkvideo.CheckSelectedModel,
 		func(c *gin.Context) {
 			seedanceassets.LimitVideoSubmitRetries(c)
 			controller.RelayTaskPluginEndpoint(c, controller.RelayTask)

@@ -55,7 +55,7 @@ func TestArkTaskManagementDatabases(t *testing.T) {
 				return id, &task
 			}
 			queued, rq := makeTask(owner, "seedance-2-0", model.TaskStatusQueued, "queued", time.Minute)
-			running, _ := makeTask(owner, "seedance-2-0", model.TaskStatusInProgress, "running", 2*time.Minute)
+			running, _ := makeTask(owner, "doubao-seedance-2-0-260128", model.TaskStatusInProgress, "running", 2*time.Minute)
 			failed, rf := makeTask(owner, "seedance-2-5", model.TaskStatusFailure, "failed", 3*time.Minute)
 			foreign, _ := makeTask(owner+1, "seedance-2-0", model.TaskStatusQueued, "queued", time.Minute)
 			expired, _ := makeTask(owner, "seedance-2-0", model.TaskStatusFailure, "failed", 8*24*time.Hour)
@@ -65,7 +65,7 @@ func TestArkTaskManagementDatabases(t *testing.T) {
 				c.Set("id", owner)
 				if restricted {
 					common.SetContextKey(c, constant.ContextKeyTokenModelLimitEnabled, true)
-					common.SetContextKey(c, constant.ContextKeyTokenModelLimit, map[string]bool{"seedance-2-0": true})
+					common.SetContextKey(c, constant.ContextKeyTokenModelLimit, map[string]bool{"seedance-2-0": true, "doubao-seedance-2-0-260128": true})
 				}
 				c.Next()
 			})

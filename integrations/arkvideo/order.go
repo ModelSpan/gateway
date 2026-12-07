@@ -136,24 +136,18 @@ func syncOrder(db *gorm.DB, o *order) (*model.Task, error) {
 	return &task, nil
 }
 
-// ModelAlias resolves a public Ark model ID to the name used for channel routing and billing.
-func ModelAlias(name string) string {
-	switch name {
-	case "doubao-seedance-2-0-260128", "seedance-2-0":
-		return "seedance-2-0"
-	case "doubao-seedance-2-5-260628", "seedance-2-5":
-		return "seedance-2-5"
-	}
-	return ""
-}
+var versionedModel = regexp.MustCompile(`^doubao-(seedance-2-[05])-[0-9]{6}$`)
 
-// OfficialModel returns the versioned Ark model ID for either supported spelling.
-func OfficialModel(name string) string {
-	switch ModelAlias(name) {
-	case "seedance-2-0":
-		return "doubao-seedance-2-0-260128"
-	case "seedance-2-5":
-		return "doubao-seedance-2-5-260628"
+func IsOfficialModel(name string) bool { return versionedModel.MatchString(name) }
+
+// ModelFamily selects the protocol capabilities only. Channel routing and
+// pricing always use the model ID requested by the customer.
+func ModelFamily(name string) string {
+	if name == "seedance-2-0" || name == "seedance-2-5" {
+		return name
+	}
+	if match := versionedModel.FindStringSubmatch(name); match != nil {
+		return match[1]
 	}
 	return ""
 }

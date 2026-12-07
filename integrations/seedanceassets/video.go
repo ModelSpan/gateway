@@ -39,11 +39,11 @@ func (l library) prepareVideo(c *gin.Context) {
 		return
 	}
 	fields, err := common.ReadBodyJSONFields(storage, "image_urls", "content", "model")
-	if err != nil || (!fields[0].Exists() && (!fields[1].Exists() || arkvideo.ModelAlias(fields[2].String()) == "")) {
+	if err != nil || (!fields[0].Exists() && (!fields[1].Exists() || arkvideo.ModelFamily(fields[2].String()) == "")) {
 		c.Next()
 		return
 	}
-	if len(l.channelIDs) == 0 && arkvideo.ModelAlias(fields[2].String()) == "" {
+	if len(l.channelIDs) == 0 && arkvideo.ModelFamily(fields[2].String()) == "" {
 		c.Next()
 		return
 	}
@@ -60,8 +60,9 @@ func (l library) prepareVideo(c *gin.Context) {
 	var modelName string
 	_ = json.Unmarshal(body["model"], &modelName)
 	modelName = strings.ToLower(modelName)
-	if alias := arkvideo.ModelAlias(modelName); alias != "" {
-		modelName = alias
+	requestedModel := modelName
+	if family := arkvideo.ModelFamily(modelName); family != "" {
+		modelName = family
 	}
 	if native {
 		if err := common.Unmarshal(body["content"], &parts); err != nil {
@@ -193,7 +194,7 @@ func (l library) prepareVideo(c *gin.Context) {
 		respondError(c, invalidReferenceCount(limit))
 		return
 	}
-	group, allowed := allowedChannelGroup(c, channel, modelName)
+	group, allowed := allowedChannelGroup(c, channel, requestedModel)
 	if !allowed {
 		respondError(c, deniedChannel())
 		return

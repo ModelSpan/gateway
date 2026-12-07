@@ -15,6 +15,29 @@ import (
 
 var outputRatio = regexp.MustCompile(`^[1-9][0-9]{0,4}:[1-9][0-9]{0,4}$`)
 
+// TaskModel uses the immutable customer model. Earlier native orders stored
+// the family alone; recover their exact version only from the order itself.
+func TaskModel(task *model.Task) string {
+	origin := task.Properties.OriginModelName
+	if IsOfficialModel(origin) {
+		return origin
+	}
+	family := ModelFamily(origin)
+	if family == "" {
+		return ""
+	}
+	var receipt struct {
+		Model string `json:"model"`
+	}
+	_ = common.Unmarshal(task.Data, &receipt)
+	for _, candidate := range []string{task.Properties.UpstreamModelName, receipt.Model} {
+		if IsOfficialModel(candidate) && ModelFamily(candidate) == family {
+			return candidate
+		}
+	}
+	return origin
+}
+
 // Only typed Ark fields may leave this package. The stored receipt can also
 // contain intermediary identifiers, transport errors and wholesale prices.
 func officialSnapshot(task *model.Task, id string) (map[string]any, error) {
@@ -63,12 +86,14 @@ func officialSnapshot(task *model.Task, id string) (map[string]any, error) {
 		}
 	}
 	status := taskStatus(task.Status, data.Status, false)
-	name, receiptModel := OfficialModel(task.Properties.OriginModelName), OfficialModel(data.Model)
-	if name != "" && receiptModel != "" && name != receiptModel {
-		return nil, errors.New("official video receipt model does not match the requested model")
+	name := TaskModel(task)
+	expected := task.Properties.UpstreamModelName
+	if expected == "" {
+		expected = task.Properties.OriginModelName
 	}
-	if name == "" {
-		name = receiptModel
+	if IsOfficialModel(data.Model) && ModelFamily(expected) != "" &&
+		(ModelFamily(expected) != ModelFamily(data.Model) || IsOfficialModel(expected) && expected != data.Model) {
+		return nil, errors.New("official video receipt model does not match the selected model")
 	}
 	if name == "" {
 		return nil, errors.New("official video model is unavailable")

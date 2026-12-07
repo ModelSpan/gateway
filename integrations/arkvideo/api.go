@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"maps"
 	"net/http"
 	"strings"
 	"time"
@@ -35,9 +34,11 @@ func SelectRoute(fallback gin.HandlerFunc) gin.HandlerFunc {
 			var identity struct {
 				Model string `json:"model"`
 			}
-			if err := common.UnmarshalBodyReusable(c, &identity); err == nil && ModelAlias(identity.Model) != "" {
+			if err := common.UnmarshalBodyReusable(c, &identity); err == nil && ModelFamily(identity.Model) != "" {
 				c.Next()
-				return
+				if !c.GetBool(nativeFallbackKey) {
+					return
+				}
 			}
 		}
 		// The native dispatcher serves from a separate gin context and must see
@@ -48,6 +49,58 @@ func SelectRoute(fallback gin.HandlerFunc) gin.HandlerFunc {
 			c.Status(http.StatusNotFound)
 		}
 	}
+}
+
+const nativeFallbackKey = "modelspan_ark_native_fallback"
+const submitModelKey = "modelspan_ark_submit_model"
+
+// RouteVideoEndpoint uses the appropriate Seedance decoder for a native
+// request. The distributor selects a channel by the unmodified public ID and
+// the host then applies that channel's administrator-configured model mapping.
+func RouteVideoEndpoint(fallback gin.HandlerFunc) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		name := c.GetString(submitModelKey)
+		if !IsOfficialModel(name) {
+			fallback(c)
+			return
+		}
+		generation := jsplugin.DefaultRegistry.Generation()
+		family := ModelFamily(name)
+		for _, binding := range generation.LookupEndpointCandidates(c.Request.Method, c.Request.URL.Path, family) {
+			if binding.Plugin.Meta.Key != pluginKey {
+				continue
+			}
+			c.Set(jsplugin.ContextKeyPinnedEndpoint, jsplugin.PinnedEndpoint{
+				Generation: generation, Plugin: binding.Plugin, Protocol: binding.Protocol, Operation: binding.Operation,
+				Model: name, MappedModel: family, Candidates: []jsplugin.ProtocolBinding{binding},
+			})
+			c.Set(jsplugin.ContextKeyPinnedPlugin, jsplugin.PinnedPlugin{Generation: generation, Plugin: binding.Plugin})
+			c.Next()
+			return
+		}
+		c.AbortWithStatus(http.StatusServiceUnavailable)
+	}
+}
+
+// CheckSelectedModel rechecks access after distribution, including channels
+// pinned to a reference asset or draft created before the model was removed.
+func CheckSelectedModel(c *gin.Context) {
+	name := c.GetString(submitModelKey)
+	if name == "" {
+		c.Next()
+		return
+	}
+	group := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
+	groups := []string{group}
+	if group == "auto" {
+		groups = service.GetRequestAutoGroups(c, common.GetContextKeyString(c, constant.ContextKeyUserGroup))
+	}
+	channelID := common.GetContextKeyInt(c, constant.ContextKeyChannelId)
+	if !model.IsChannelEnabledForAnyGroupModel(groups, name, channelID) {
+		c.AbortWithStatus(http.StatusNotFound)
+		return
+	}
+	c.Next()
 }
 
 type responseCapture struct {
@@ -134,6 +187,9 @@ func withEnvelope(c *gin.Context, run gin.HandlerFunc) {
 	defer func() { c.Writer = writer }()
 	run(c)
 	c.Writer = writer
+	if c.GetBool(nativeFallbackKey) {
+		return // SelectRoute hands off with the original response writer.
+	}
 	for _, key := range []string{"Retry-After", "Idempotency-Key"} {
 		if v := w.Header().Get(key); v != "" {
 			c.Header(key, v)
@@ -191,7 +247,7 @@ func OpenAICallback() gin.HandlerFunc {
 		}
 		c.Request.Body = io.NopCloser(common.NewReplayableBodyReader(storage))
 		fields, err := common.ReadBodyJSONFields(storage, "callback_url", "model")
-		if err != nil || !fields[0].Exists() || ModelAlias(fields[1].String()) == "" {
+		if err != nil || !fields[0].Exists() || ModelFamily(fields[1].String()) == "" {
 			c.Next()
 			return
 		}
@@ -226,10 +282,22 @@ func submitVideo(c *gin.Context, format string) {
 	}
 	var name, callback string
 	_ = common.Unmarshal(body["model"], &name)
-	name = ModelAlias(name)
-	if name == "" {
+	family := ModelFamily(name)
+	if family == "" {
 		reject(c, 400, "InvalidModel", "The selected model is unavailable.")
 		return
+	}
+	if format == "" {
+		handoff, err := UseNativeFallback(c, name)
+		if err != nil {
+			reject(c, http.StatusServiceUnavailable, "ServiceUnavailable", "The video model is temporarily unavailable.")
+			return
+		}
+		if handoff {
+			c.Set(nativeFallbackKey, true)
+			c.Abort()
+			return
+		}
 	}
 	if !tokenAllows(c, name) {
 		reject(c, 403, "AccessDenied", "This model is unavailable for this API key.")
@@ -242,7 +310,7 @@ func submitVideo(c *gin.Context, format string) {
 		}
 	}
 	// The official API supports sample creation on the 2.5 standard model.
-	if name == "seedance-2-0" && string(body["draft"]) == "true" {
+	if family == "seedance-2-0" && string(body["draft"]) == "true" {
 		reject(c, 400, "InvalidParameter", "Draft generation requires Seedance 2.5.")
 		return
 	}
@@ -257,7 +325,6 @@ func submitVideo(c *gin.Context, format string) {
 		return
 	}
 	delete(body, "callback_url")
-	body["model"], _ = common.Marshal(name)
 	if format == "" {
 		if err := resolveDraft(db, owner, body); err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -309,20 +376,12 @@ func submitVideo(c *gin.Context, format string) {
 		working.ContentLength = int64(len(inner))
 		c.Request = working
 		common.SetContextKey(c, constant.ContextKeyReservedTaskID, o.TaskID)
+		c.Set(submitModelKey, name)
 		service.GetChannelConstraints(c).AddFilter(dto.ChannelFilter{Kind: dto.FilterTaskPluginIdentity, TaskPluginKey: pluginKey})
 		writer := c.Writer
 		response := capture(writer)
 		c.Writer = response
 		func() {
-			// The host selects and bills by the existing short model name. Give
-			// this one authorized dispatch the corresponding alias only.
-			if common.GetContextKeyBool(c, constant.ContextKeyTokenModelLimitEnabled) {
-				limits, _ := common.GetContextKeyType[map[string]bool](c, constant.ContextKeyTokenModelLimit)
-				dispatched := maps.Clone(limits)
-				dispatched[name] = true
-				common.SetContextKey(c, constant.ContextKeyTokenModelLimit, dispatched)
-				defer common.SetContextKey(c, constant.ContextKeyTokenModelLimit, limits)
-			}
 			defer func() {
 				c.Writer = writer
 				c.Request = orig
@@ -464,10 +523,5 @@ func tokenAllows(c *gin.Context, name string) bool {
 		return true
 	}
 	limits, _ := common.GetContextKeyType[map[string]bool](c, constant.ContextKeyTokenModelLimit)
-	if middleware.TokenModelLimitAllows(limits, name) {
-		return true
-	}
-	alias := ModelAlias(name)
-	return alias != "" && (middleware.TokenModelLimitAllows(limits, alias) ||
-		middleware.TokenModelLimitAllows(limits, OfficialModel(alias)))
+	return middleware.TokenModelLimitAllows(limits, name)
 }
