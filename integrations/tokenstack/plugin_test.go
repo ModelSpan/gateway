@@ -1,0 +1,126 @@
+package tokenstack_test
+
+import (
+	"os"
+	"testing"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/pluginkit"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestSeedanceProtocol(t *testing.T) {
+	source, err := os.ReadFile("plugin.js")
+	require.NoError(t, err)
+	plugin, err := pluginkit.CompilePlugin(string(source), pluginkit.Options{})
+	require.NoError(t, err)
+	type object = map[string]any
+	model := "seedance-2-5"
+	alias := "doubao-seedance-2-5-260628"
+	origin := "https://ark.cn-beijing.volces.com"
+	contextFor := func(request object) object {
+		return object{"model": model, "baseUrl": origin, "apiKey": "example", "requestBody": request}
+	}
+	call := func(hook string, args ...any) (object, error) {
+		t.Helper()
+		v, err := plugin.Engine.Call(t.Context(), hook, args...)
+		if err != nil {
+			return nil, err
+		}
+		return v.(map[string]any), nil
+	}
+	text := []any{object{"type": "text", "text": "A bird"}}
+	t.Run("provider endpoint and native parameters including false and zero", func(t *testing.T) {
+		ctx := contextFor(object{
+			"content": text, "duration": 4, "resolution": "480p", "ratio": "9:16",
+			"seed": 0, "generate_audio": false, "watermark": true,
+		})
+		ctx["baseUrl"] = "https://example.invalid"
+		v, err := call("buildSubmitRequest", ctx)
+		require.NoError(t, err)
+		assert.Equal(t, "https://example.invalid/api/v1/private/sd2/generations/tasks", v["url"])
+		assert.JSONEq(t, `{"model":"doubao-seedance-2-5-260628","content":[{"type":"text","text":"A bird"}],
+			"duration":4,"resolution":"480p","ratio":"9:16","seed":0,"generate_audio":false,"watermark":true}`,
+			jsonText(t, v["body"]))
+	})
+	t.Run("direct Ark endpoint and receipt preserve official id", func(t *testing.T) {
+		ctx := contextFor(object{"content": text})
+		ctx["upstreamModel"] = "ep-20261207120000-abcde"
+		v, err := call("buildSubmitRequest", ctx)
+		require.NoError(t, err)
+		assert.Equal(t, origin+"/api/v3/contents/generations/tasks", v["url"])
+		assert.Equal(t, ctx["upstreamModel"], v["body"].(object)["model"])
+		id := "cgt-20261207120000-abcde"
+		v, err = call("parseSubmitResponse", ctx, object{"body": object{"id": id}})
+		require.NoError(t, err)
+		assert.Equal(t, object{"volc_task_id": id}, v["taskData"])
+		ctx["taskId"] = id
+		v, err = call("buildQueryRequest", ctx)
+		require.NoError(t, err)
+		assert.Equal(t, origin+"/api/v3/contents/generations/tasks/"+id, v["url"])
+		ctx["baseUrl"] = "https://ark.cn-beijing.volces.com.example.org"
+		_, err = call("buildSubmitRequest", ctx)
+		require.Error(t, err, "endpoint IDs must apply only on the exact Ark origin")
+	})
+	t.Run("draft creation and owner-resolved final", func(t *testing.T) {
+		v, err := call("buildSubmitRequest", contextFor(object{"content": text, "draft": true, "duration": 4}))
+		require.NoError(t, err)
+		assert.Equal(t, "480p", v["body"].(object)["resolution"])
+		localID := "task_local"
+		realID := "cgt-20261203120000-abcde"
+		body := object{"content": []any{object{"type": "draft_task", "draft_task": object{"id": localID}}}, "watermark": false}
+		intent, err := plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "decodeRequest"},
+			object{"model": model, "body": object{"kind": "json", "value": body}})
+		require.NoError(t, err)
+		assert.Equal(t, []any{localID}, intent.(object)["originTaskIds"])
+		ctx := contextFor(body)
+		_, err = call("buildSubmitRequest", ctx)
+		require.ErrorContains(t, err, "successful draft")
+		ctx["originTasks"] = []any{object{"taskId": localID, "upstreamTaskId": "provider-id",
+			"action": "draft", "status": "SUCCESS", "data": object{"model": alias, "volc_task_id": realID}}}
+		v, err = call("buildSubmitRequest", ctx)
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"model":"doubao-seedance-2-5-260628","content":[
+			{"type":"draft_task","draft_task":{"id":"cgt-20261203120000-abcde"}}],"resolution":"1080p","watermark":false}`,
+			jsonText(t, v["body"]))
+		v, err = call("extractUsage", ctx)
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"resolution":"1080p","tokens":1460025}`, jsonText(t, v))
+		ctx["originTasks"].([]any)[0].(object)["data"].(object)["duration"] = 4
+		v, err = call("extractUsage", ctx)
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"resolution":"1080p","tokens":196425}`, jsonText(t, v))
+	})
+	t.Run("parameter errors rejected before billing", func(t *testing.T) {
+		for _, extra := range []object{
+			{"watermark": "false"}, {"generate_audio": 1}, {"draft": true, "resolution": "720p"},
+			{"ratio": "square"}, {"seed": 2147483648}, {"seed": nil}, {"duration": -2},
+			{"duration": 1.5}, {"seconds": 4}, {"image_urls": []string{"https://example.org/image.png"}},
+			{"callback_url": "https://example.org/callback"}, {"seed": -2},
+		} {
+			extra["content"] = text
+			_, err := call("extractUsage", contextFor(extra))
+			require.Error(t, err, "%v", extra)
+		}
+		ctx := contextFor(object{"content": text, "draft": true})
+		ctx["model"] = "seedance-2-0"
+		_, err := call("extractUsage", ctx)
+		require.ErrorContains(t, err, "requires Seedance 2.5")
+	})
+	t.Run("native media must be verified before submission", func(t *testing.T) {
+		ctx := contextFor(object{"content": []any{object{"type": "image_url", "image_url": object{"url": "asset://asset-demo"}, "role": "reference_image"}}})
+		_, err := call("buildSubmitRequest", ctx)
+		require.ErrorContains(t, err, "not verified")
+		ctx = contextFor(object{"content": []any{object{"type": "video_url", "video_url": object{"url": "https://example.org/video.mp4"}}}})
+		_, err = call("extractUsage", ctx)
+		require.ErrorContains(t, err, "video input is not enabled")
+	})
+}
+
+func jsonText(t *testing.T, v any) string {
+	t.Helper()
+	data, err := common.Marshal(v)
+	require.NoError(t, err)
+	return string(data)
+}

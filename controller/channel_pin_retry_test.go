@@ -57,6 +57,9 @@ func TestShouldRetryTaskRelayHonorsPinRetryMode(t *testing.T) {
 	c := newPinRetryContext()
 	assert.Equal(t, "retry", decideTaskRetry(c, taskErr, 1).Action)
 
+	reserved := newPinRetryContext()
+	common.SetContextKey(reserved, constant.ContextKeyReservedTaskID, "task_reserved")
+	assert.Equal(t, "stop", decideTaskRetry(reserved, taskErr, 2).Action)
 	origin := newPinRetryContext()
 	service.GetChannelConstraints(origin).AddPin(dto.ChannelPin{
 		ChannelId: 2,

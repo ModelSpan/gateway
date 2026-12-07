@@ -1,6 +1,7 @@
 package seedanceassets
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,12 +9,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pluginkit"
 	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
@@ -517,11 +521,313 @@ func TestTwoAssetChannels(t *testing.T) {
 	var video map[string]any
 	require.NoError(t, plugin.Engine.CallPathInto(ctx, &video, "protocols", []string{"openai_video", "render"}, nil,
 		map[string]any{"task_id": "task_public", "status": "SUCCESS", "data": remote}))
-	assert.Equal(t, map[string]any{"video_url": "/v1/videos/task_public/content"}, video)
+	assert.Equal(t, map[string]any{"video_url": "https://ark-acg-cn-beijing.tos-cn-beijing.volces.com/path.mp4?signature=private"}, video)
 
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	common.SetContextKey(c, constant.ContextKeyChannelId, 15)
 	common.SetContextKey(c, constant.ContextKeyChannelSetting, kitdto.ChannelSettings{TaskPluginKey: tokenStackPlugin})
 	LimitVideoSubmitRetries(c)
 	assert.True(t, service.GetChannelConstraints(c).SuppressesRetry())
+}
+
+func TestArkAssetLifecycle(t *testing.T) {
+	// The two optional DSNs must refer to disposable, initially empty databases.
+	var driver gorm.Dialector = sqlite.Open(":memory:")
+	versionQuery := "SELECT sqlite_version()"
+	if dsn := os.Getenv("MODELSPAN_TEST_MYSQL_DSN"); dsn != "" {
+		driver, versionQuery = mysql.Open(dsn), "SELECT VERSION()"
+	}
+	if dsn := os.Getenv("MODELSPAN_TEST_POSTGRES_DSN"); dsn != "" {
+		driver, versionQuery = postgres.Open(dsn), "SHOW server_version"
+	}
+	db, err := gorm.Open(driver, &gorm.Config{})
+	require.NoError(t, err)
+	conn, err := db.DB()
+	require.NoError(t, err)
+	conn.SetMaxOpenConns(1)
+	oldDB, oldMemory := model.DB, common.MemoryCacheEnabled
+	model.DB, common.MemoryCacheEnabled = db, true
+	t.Cleanup(func() { model.DB, common.MemoryCacheEnabled = oldDB, oldMemory; require.NoError(t, conn.Close()) })
+	var version string
+	require.NoError(t, db.Raw(versionQuery).Scan(&version).Error)
+	t.Log(db.Dialector.Name(), version)
+	// Initialize dialect-specific quoted token/group columns as in startup.
+	previousType, previousLogType := common.MainDatabaseType(), common.LogDatabaseType()
+	previousLog, previousMaster := model.LOG_DB, common.IsMasterNode
+	common.SetMainDatabaseType(common.DatabaseType(db.Dialector.Name()))
+	common.IsMasterNode = false
+	t.Setenv("LOG_SQL_DSN", "")
+	require.NoError(t, model.InitLogDB())
+	t.Cleanup(func() {
+		common.SetMainDatabaseType(previousType)
+		_ = model.InitLogDB()
+		common.SetLogDatabaseType(previousLogType)
+		model.LOG_DB, common.IsMasterNode = previousLog, previousMaster
+	})
+	// Verify both a fresh table and a real upgrade from the released UUID
+	// layout on every invocation. The namespacing is needed because PostgreSQL
+	// index names are schema-wide, including those on the actual resource table.
+	for _, upgrade := range []bool{false, true} {
+		suffix := strings.ReplaceAll(common.GetUUID(), "-", "")[:9]
+		table := "ms_asset_migration_" + suffix
+		var before, after []reflect.StructField
+		for f := range reflect.TypeFor[resource]().Fields() {
+			f.Tag = reflect.StructTag(strings.ReplaceAll(string(f.Tag), "idx_modelspan_asset_", "ix_"+suffix+"_"))
+			after = append(after, f)
+			if f.Name != "NativeID" && f.Name != "ArkAccount" {
+				before = append(before, f)
+			}
+		}
+		t.Cleanup(func() { require.NoError(t, db.Migrator().DropTable(table)) })
+		col := func(fields []reflect.StructField) any { return reflect.New(reflect.StructOf(fields)).Interface() }
+		const oldUUID = "236e4e7c-eadc-45c8-a82a-8d323448d298"
+		if upgrade {
+			prior := col(before)
+			require.NoError(t, db.Table(table).AutoMigrate(prior))
+			val := reflect.ValueOf(prior).Elem()
+			for k, v := range map[string]string{"ID": oldUUID, "Kind": "image", "UpstreamID": "existing-reference", "UpstreamURI": "asset://existing-reference", "RequestKey": digest("old-idempotency")} {
+				val.FieldByName(k).SetString(v)
+			}
+			require.NoError(t, db.Table(table).Create(prior).Error)
+		}
+		for range 2 {
+			require.NoError(t, db.Table(table).AutoMigrate(col(after)))
+		}
+		if upgrade {
+			var old resource
+			require.NoError(t, db.Table(table).Where("id = ?", oldUUID).Take(&old).Error)
+			assert.Equal(t, "asset://existing-reference", old.UpstreamURI)
+			assert.Nil(t, old.NativeID)
+			duplicate := resource{ID: common.GetUUID(), RequestKey: old.RequestKey}
+			require.Error(t, db.Table(table).Create(&duplicate).Error)
+		}
+		native := "asset-20261207000000-00001"
+		row := resource{ID: common.GetUUID(), NativeID: &native, RequestKey: "first"}
+		require.NoError(t, db.Table(table).Create(&row).Error)
+		row.ID, row.RequestKey = common.GetUUID(), "second"
+		require.Error(t, db.Table(table).Create(&row).Error)
+	}
+
+	for range 2 {
+		require.NoError(t, db.AutoMigrate(&resource{}, &signatureUse{}, &model.Token{}, &model.User{}, &model.Channel{}, &model.Ability{}))
+	}
+	const chID = 991735
+	require.NoError(t, db.Where(model.Channel{Id: chID}).FirstOrCreate(&model.Channel{Id: chID, Status: common.ChannelStatusEnabled, Group: "default", Models: "seedance-2-5"}).Error)
+	require.NoError(t, db.Where(model.Ability{Group: "default", Model: "seedance-2-5", ChannelId: chID}).FirstOrCreate(&model.Ability{Group: "default", Model: "seedance-2-5", ChannelId: chID, Enabled: true}).Error)
+	model.InitChannelCache()
+	seed := strings.ReplaceAll(common.GetUUID(), "-", "")
+	user := model.User{Username: "ark" + seed[:12], AffCode: seed[:5], Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default"}
+	require.NoError(t, db.Create(&user).Error)
+	token := model.Token{Key: seed + seed[:16], UserId: user.Id, Status: common.TokenStatusEnabled, ExpiredTime: -1, UnlimitedQuota: true}
+	require.NoError(t, db.Create(&token).Error)
+	oldRedis := common.RedisEnabled
+	common.RedisEnabled = false
+	t.Cleanup(func() { common.RedisEnabled = oldRedis })
+	groupID := "group-20261207172151-" + seed[:5]
+	imageID := "asset-20261207172151-" + seed[:5]
+	createGroupCount, createAssetCount, officialReads := 0, 0, 0
+	refuseProof := true
+	var seenList bool
+	api := &http.Client{Transport: assetRoundTripper(func(req *http.Request) (*http.Response, error) {
+		writer := httptest.NewRecorder()
+		var in map[string]any
+		require.NoError(t, common.DecodeJson(req.Body, &in))
+		switch action := req.URL.Query().Get("Action"); action {
+		case "CreateAssetGroup", "CreateAsset":
+			require.Equal(t, "corp.tokenstack.cc", req.Host)
+			require.Equal(t, "Bearer opaque-provider-token", req.Header.Get("Authorization"))
+			if action == "CreateAssetGroup" {
+				createGroupCount++
+				fmt.Fprintf(writer, `{"Result":{"Id":"%s"}}`, groupID)
+			} else {
+				createAssetCount++
+				assert.Equal(t, groupID, in["GroupId"])
+				fmt.Fprintf(writer, `{"Result":{"Id":"%s"}}`, imageID)
+			}
+		case "GetAssetGroup", "GetAsset", "ListAssets", "ListAssetGroups":
+			assert.Equal(t, "ark.cn-beijing.volcengineapi.com", req.Host)
+			assert.True(t, strings.HasPrefix(req.Header.Get("Authorization"), "HMAC-SHA256 Credential=official-test-ak/"))
+			officialReads++
+			if refuseProof {
+				writer.WriteHeader(404)
+				return writer.Result(), nil
+			}
+			switch action {
+			case "GetAssetGroup":
+				fmt.Fprintf(writer, `{"Result":{"Id":"%s","GroupType":"AIGC","ProjectName":"internalproject"}}`, groupID)
+			case "GetAsset":
+				fmt.Fprintf(writer, `{"Result":{"Id":"%s","GroupId":"%s","AssetType":"Image","Status":"Active","URL":"https://private.example.com/x","Private":"secret"}}`, imageID, groupID)
+			default:
+				seenList = true
+				assert.Equal(t, []any{groupID}, in["Filter"].(map[string]any)["GroupIds"])
+				if action == "ListAssets" {
+					fmt.Fprintf(writer, `{"Result":{"Items":[{"Id":"%s","GroupId":"%s","AssetType":"Image","Status":"Active"}],"TotalCount":1}}`, imageID, groupID)
+				} else {
+					fmt.Fprintf(writer, `{"Result":{"Items":[{"Id":"%s","GroupType":"AIGC"}],"TotalCount":1}}`, groupID)
+				}
+			}
+		case "UpdateAssetGroup", "UpdateAsset":
+			fmt.Fprintf(writer, `{"Result":{"Id":"%s"}}`, in["Id"])
+		case "DeleteAssetGroup", "DeleteAsset":
+			fmt.Fprint(writer, `{"Result":{}}`)
+		default:
+			t.Fatalf("unexpected action %s", action)
+		}
+		return writer.Result(), nil
+	})}
+	t.Setenv("MODELSPAN_ARK_ASSET_PROJECT", "internalproject")
+	t.Setenv("MODELSPAN_ARK_ASSET_ACCESS_KEY_ID", "official-test-ak")
+	t.Setenv("MODELSPAN_ARK_ASSET_CHANNEL", strconv.Itoa(chID))
+	ark := configuredARK()
+	ark.sk = "official-test-sk"
+	ark.client = api
+	ch := assetChannel{chID, providerTokenStack, tokenStackPlugin, digest("opaque-provider-token"), tokenStackClient{"https://corp.tokenstack.cc", "opaque-provider-token", api}}
+	lib := library{db, []int{chID}, func(int) (assetChannel, error) { return ch, nil }}
+	engine := gin.New()
+	engine.POST("/", lib.authenticateARK, arkGuard, middleware.TokenAuth(), finishARKGuard, ark.handler(lib))
+	engine.POST("/video", middleware.TokenAuth(), lib.prepareVideo, func(c *gin.Context) {
+		pin, pinned, _ := service.GetChannelConstraints(c).ResolvedPin()
+		assert.True(t, pinned)
+		assert.Equal(t, chID, pin.ChannelId)
+		assert.NotEmpty(t, c.GetHeader(checkedStackImages))
+		c.JSON(200, gin.H{})
+	})
+	engine.POST("/credentials", middleware.TokenAuth(), issueSDKPair)
+	request := func(path, body, key string) *http.Request {
+		r := httptest.NewRequest("POST", path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Authorization", "Bearer sk-"+token.Key)
+		if key != "" {
+			r.Header.Set("Idempotency-Key", key)
+		}
+		return r
+	}
+	serve := func(req *http.Request) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		engine.ServeHTTP(w, req)
+		return w
+	}
+	path := func(action string) string { return "/?Action=" + action + "&Version=" + arkVersion }
+	// A direct official library must never create an asset for a channel
+	// using a different service, even if that channel supports the model.
+	wrong := ark
+	wrong.mode = "direct"
+	guard := gin.New()
+	guard.POST("/", middleware.TokenAuth(), wrong.handler(lib))
+	denied := httptest.NewRecorder()
+	guard.ServeHTTP(denied, request(path("CreateAssetGroup"), `{"Name":"wrong-pair"}`, ""))
+	require.Equal(t, 503, denied.Code)
+	assert.NotContains(t, denied.Body.String(), "tokenstack")
+	assert.Zero(t, createGroupCount)
+	createBody := `{"Name":"library"}`
+	resp := serve(request(path("CreateAssetGroup"), createBody, "group1"))
+	require.Equal(t, 503, resp.Code, resp.Body.String())
+	refuseProof = false
+	resp = serve(request(path("CreateAssetGroup"), createBody, "group1"))
+	require.Equal(t, 200, resp.Code, resp.Body.String())
+	assert.Contains(t, resp.Body.String(), groupID)
+	assert.Equal(t, 1, createGroupCount)
+	addBody := fmt.Sprintf(`{"GroupId":"%s","URL":"https://example.com/cat.png","AssetType":"Image","Name":"cat"}`, groupID)
+	resp = serve(request(path("CreateAsset"), addBody, "asset1"))
+	require.Equal(t, 200, resp.Code, resp.Body.String())
+	assert.Contains(t, resp.Body.String(), imageID)
+	assert.Equal(t, 1, createAssetCount)
+	lookup := fmt.Sprintf(`{"Id":"%s"}`, imageID)
+	resp = serve(request(path("GetAsset"), lookup, ""))
+	require.Equal(t, 200, resp.Code)
+	assert.NotContains(t, resp.Body.String(), "private.example.com")
+	assert.NotContains(t, resp.Body.String(), "internalproject")
+	media := fmt.Sprintf(`{"model":"seedance-2-5","content":[{"type":"image_url","image_url":{"url":"asset://%s"},"role":"reference_image"}]}`, imageID)
+	require.Equal(t, 200, serve(request("/video", media, "")).Code)
+	chk := serve(request(path("ListAssets"), `{"PageNumber":1,"PageSize":10,"Filter":{"GroupIds":["group-20261206000000-other"]}}`, ""))
+	require.Equal(t, 200, chk.Code)
+	assert.False(t, seenList)
+	require.Equal(t, 400, serve(request(path("ListAssets"), `{"Filter":{"GroupType":"AIGC","groupids":["group-20261206000000-other"]}}`, "")).Code)
+	assert.Contains(t, chk.Body.String(), `"Items":[]`)
+	require.NoError(t, db.Model(&resource{}).Where("native_id = ?", imageID).Updates(map[string]any{"status": "processing", "upstream_uri": ""}).Error)
+	require.Equal(t, 200, serve(request(path("ListAssets"), `{"PageNumber":1,"PageSize":10,"Filter":{}}`, "")).Code)
+	assert.True(t, seenList)
+	require.Equal(t, 200, serve(request("/video", media, "")).Code)
+	listGroup := serve(request(path("ListAssetGroups"), `{"PageNumber":1,"PageSize":10,"Filter":{"GroupType":"AIGC"}}`, ""))
+	require.Equal(t, 200, listGroup.Code)
+	assert.Contains(t, listGroup.Body.String(), groupID)
+	other := model.User{Username: "arkother" + seed[:9], AffCode: seed[8:14], Status: common.UserStatusEnabled, Group: "default"}
+	require.NoError(t, db.Create(&other).Error)
+	otherKey := model.Token{Key: common.GetUUID(), UserId: other.Id, Status: common.TokenStatusEnabled, ExpiredTime: -1, UnlimitedQuota: true}
+	otherKey.Key = strings.ReplaceAll(otherKey.Key, "-", "")
+	require.NoError(t, db.Create(&otherKey).Error)
+	for _, route := range []string{path("GetAsset"), path("DeleteAsset"), "/video"} {
+		b := lookup
+		if route == "/video" {
+			b = media
+		}
+		req := request(route, b, "")
+		req.Header.Set("Authorization", "Bearer sk-"+otherKey.Key)
+		require.Equal(t, 404, serve(req).Code)
+	}
+	// An independent SDK-compatible signature must be accepted by the actual
+	// Action route. Expiry, body substitution, replays and revoked parent keys fail.
+	resp = serve(request("/credentials", "{}", ""))
+	require.Equal(t, 200, resp.Code)
+	var credentials map[string]string
+	require.NoError(t, common.Unmarshal(resp.Body.Bytes(), &credentials))
+	ak, sk := sdkPair(&token)
+	assert.Equal(t, ak, credentials["AccessKeyId"])
+	assert.Equal(t, sk, credentials["SecretAccessKey"])
+	assert.NotContains(t, resp.Body.String(), token.Key)
+	edit := fmt.Sprintf(`{"Id":"%s","Name":"new"}`, imageID)
+	r := request(path("UpdateAsset"), edit, "")
+	require.NoError(t, signOfficial(r, []byte(edit), ak, sk))
+	headers := r.Header.Clone()
+	require.Equal(t, 200, serve(r).Code)
+	r = request(path("UpdateAsset"), edit, "")
+	r.Header = headers.Clone()
+	resp = serve(r)
+	require.Equal(t, 409, resp.Code)
+	r = request(path("UpdateAsset"), strings.ReplaceAll(edit, "new", "other"), "")
+	r.Header = headers.Clone()
+	require.Equal(t, 401, serve(r).Code)
+	r = request(path("UpdateAsset"), edit, "")
+	r.Header = headers.Clone()
+	r.Header.Set("X-Date", "20240101T000000Z")
+	require.Equal(t, 401, serve(r).Code)
+	for _, row := range []struct{ action, id string }{{"UpdateAssetGroup", groupID}, {"DeleteAsset", imageID}, {"DeleteAssetGroup", groupID}} {
+		b := fmt.Sprintf(`{"Id":"%s"}`, row.id)
+		if row.action == "UpdateAssetGroup" {
+			b = fmt.Sprintf(`{"Id":"%s","Name":"updated"}`, row.id)
+		}
+		resp = serve(request(path(row.action), b, ""))
+		require.Equal(t, 200, resp.Code)
+	}
+	require.Equal(t, 404, serve(request(path("GetAsset"), lookup, "")).Code)
+	require.NoError(t, db.Model(&token).Update("status", common.TokenStatusDisabled).Error)
+	r = request(path("GetAsset"), lookup, "")
+	require.NoError(t, signOfficial(r, []byte(lookup), ak, sk))
+	resp = serve(r)
+	require.Equal(t, 401, resp.Code)
+	assert.Contains(t, resp.Body.String(), "ResponseMetadata")
+	assert.GreaterOrEqual(t, officialReads, 5)
+	// Direct generation keys rotate independently of the official project
+	// credential that proves ownership. Public references keep the channel pin.
+	record := resource{ID: common.GetUUID(), OwnerID: user.Id, Kind: "ark_image", ChannelID: chID, Provider: providerArk, ArkAccount: ark.account(), AccountHash: digest("old-video-key"), NativeID: &imageID, RequestKey: digest(token.Key + "direct")}
+	require.NoError(t, db.Create(&record).Error)
+	direct := assetChannel{id: chID, provider: providerArk, pluginKey: tokenStackPlugin, accountHash: digest("new-video-key")}
+	assert.True(t, direct.matches(record))
+	var found resource
+	require.NoError(t, ark.resources(db, user.Id, direct).Where("native_id = ?", imageID).Take(&found).Error)
+	assert.Equal(t, record.ID, found.ID)
+	require.NoError(t, db.Delete(&record).Error)
+}
+
+// This vector was generated independently with volcengine 1.0.231's
+// volcengine.auth.SignerV4.sign_only, including an explicit SDK host header.
+func TestArkOfficialSDKSignature(t *testing.T) {
+	body := []byte(`{"Name":"sdk-vector"}`)
+	r := httptest.NewRequest("POST", "https://gateway.example.com/?Action=CreateAssetGroup&Version=2024-01-01", bytes.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("X-Date", "20261207T000000Z")
+	r.Header.Set("X-Content-Sha256", "1d72d72cf5d10090daa4950931c1641a5f33b2aa16c75f73bf294425b0a8daad")
+	sig, err := arkSignature(r, body, strings.Split("content-type;host;x-content-sha256;x-date", ";"), "official-sdk-test-secret")
+	require.NoError(t, err)
+	assert.Equal(t, "e61e7cd23aa5577a5c82e7b50762c4a74df7ca37c8c6f25aae658775c8b2ec4f", fmt.Sprintf("%x", sig))
 }

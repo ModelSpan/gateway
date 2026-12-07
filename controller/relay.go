@@ -987,6 +987,10 @@ func decideTaskRetry(c *gin.Context, taskErr *taskdto.TaskError, retryTimes int)
 	switch {
 	case taskErr == nil:
 		stop.Reason = "request_completed"
+	case common.GetContextKeyString(c, constant.ContextKeyReservedTaskID) != "":
+		// The Ark provider may already have accepted the request. Replaying
+		// a reserved order is an observation, never another provider submit.
+		stop.Reason, stop.Source = "single_submission", "reservation"
 	case taskErr.NoRetry:
 		stop.Reason = "task_accepted"
 	case requestplugin.Stopped(taskErr):

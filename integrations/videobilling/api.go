@@ -8,6 +8,7 @@ import (
 	"strconv"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/integrations/arkvideo"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
@@ -53,7 +54,7 @@ func videoTasks(c *gin.Context) *gorm.DB {
 	return model.DB.WithContext(c.Request.Context()).Model(&model.Task{}).
 		Where("user_id = ? AND "+token+" = ?", c.GetInt("id"), strconv.Itoa(c.GetInt("token_id"))).
 		Where("("+path+" IN ? OR "+path+" LIKE ?)",
-			[]string{"/v1/videos", "/v1/video/generations"}, "/v1/videos/%/remix")
+			[]string{"/v1/videos", "/v1/video/generations", arkvideo.Path}, "/v1/videos/%/remix")
 }
 
 func jsonText(column, path, postgresOperator string) string {
@@ -120,8 +121,16 @@ func list(c *gin.Context) {
 func detail(c *gin.Context) {
 	taskID := c.Param("task_id")
 	if !publicTaskID.MatchString(taskID) {
-		billingError(c, http.StatusNotFound, "billing_not_found", "Video billing record not found")
-		return
+		local, err := arkvideo.LocalTaskID(model.DB.WithContext(c.Request.Context()), c.GetInt("id"), taskID)
+		if err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				billingError(c, 404, "billing_not_found", "Video billing record not found")
+			} else {
+				billingError(c, 500, "billing_unavailable", "Could not read video billing")
+			}
+			return
+		}
+		taskID = local
 	}
 	var task model.Task
 	err := videoTasks(c).Where("task_id = ?", taskID).First(&task).Error
@@ -207,6 +216,9 @@ func taskUsage(task model.Task, record postedUsage) usage {
 		TaskID: task.TaskID, Model: task.Properties.OriginModelName, TaskStatus: task.Status.ToVideoStatus(),
 		BillingStatus: "pending", CreatedAt: task.CreatedAt, CompletedAt: task.FinishTime,
 		Currency: "USD", PrechargedQuota: record.precharged,
+	}
+	if x := task.PrivateData.Execution; x != nil && x.RequestPath == arkvideo.Path {
+		item.TaskID = arkvideo.OfficialTaskID(&task)
 	}
 	switch task.Status {
 	case model.TaskStatusSuccess:

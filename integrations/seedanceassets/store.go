@@ -22,20 +22,22 @@ const (
 // Each row is a customer-owned resource. An empty UpstreamID is a creation
 // without a recorded acknowledgement.
 type resource struct {
-	ID          string `gorm:"size:36;primaryKey"`
-	OwnerID     int    `gorm:"not null;index:idx_modelspan_asset_list,priority:1"`
-	Kind        string `gorm:"size:12;not null;index:idx_modelspan_asset_list,priority:2"`
-	GroupID     string `gorm:"size:36;not null;index:idx_modelspan_asset_list,priority:3"`
-	Provider    string `gorm:"size:24;not null"`
-	ChannelID   int    `gorm:"not null"`
-	AccountHash string `gorm:"size:64;not null"`
-	RequestKey  string `gorm:"size:64;not null;uniqueIndex"`
-	PayloadHash string `gorm:"size:64;not null"`
-	UpstreamID  string `gorm:"size:36;not null"`
-	UpstreamURI string `gorm:"size:512;not null"`
-	Name        string `gorm:"size:64;not null"`
-	Description string `gorm:"size:512;not null"`
-	Status      string `gorm:"size:20;not null"`
+	ID          string  `gorm:"size:36;primaryKey"`
+	OwnerID     int     `gorm:"not null;index:idx_modelspan_asset_list,priority:1"`
+	Kind        string  `gorm:"size:12;not null;index:idx_modelspan_asset_list,priority:2"`
+	GroupID     string  `gorm:"size:36;not null;index:idx_modelspan_asset_list,priority:3"`
+	Provider    string  `gorm:"size:24;not null"`
+	ChannelID   int     `gorm:"not null"`
+	AccountHash string  `gorm:"size:64;not null"`
+	RequestKey  string  `gorm:"size:64;not null;uniqueIndex"`
+	PayloadHash string  `gorm:"size:64;not null"`
+	UpstreamID  string  `gorm:"size:36;not null"`
+	NativeID    *string `gorm:"size:36;uniqueIndex:idx_modelspan_asset_native_id"`
+	ArkAccount  string  `gorm:"size:64"`
+	UpstreamURI string  `gorm:"size:512;not null"`
+	Name        string  `gorm:"size:64;not null"`
+	Description string  `gorm:"size:512;not null"`
+	Status      string  `gorm:"size:20;not null"`
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
 }

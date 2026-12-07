@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/integrations/arkvideo"
 	"github.com/QuantumNous/new-api/integrations/seedanceassets"
 	"github.com/QuantumNous/new-api/middleware"
 
@@ -22,6 +23,9 @@ func SetRouter(router *gin.Engine, assets WebAssets) {
 	SetRelayRouter(router)
 	SetTaskPluginProtocolRouter(router)
 	SetVideoRouter(router)
+	if err := setArkVideoRouter(router); err != nil {
+		common.FatalLog(err)
+	}
 	SetTaskRouter(router)
 	pluginDispatcher := SetPluginRouter(router)
 	frontendBaseUrl := os.Getenv("FRONTEND_BASE_URL")
@@ -42,4 +46,16 @@ func SetRouter(router *gin.Engine, assets WebAssets) {
 			},
 		)
 	}
+}
+
+func setArkVideoRouter(engine *gin.Engine) error {
+	if err := arkvideo.Start(); err != nil {
+		return err
+	}
+	// Authenticate the original Ark URL and run the regular video stack after
+	// the bridge translates the request. Other models keep their native routes.
+	create := []gin.HandlerFunc{arkvideo.SelectRoute(defaultPluginDispatcher.dispatch), middleware.RouteTag("relay"), arkvideo.Envelope(), middleware.TokenAuth(), arkvideo.Submit()}
+	engine.POST(arkvideo.Path, append(create, videoSubmitHandlers()...)...)
+	engine.GET(arkvideo.Path+"/:task_id", arkvideo.SelectRoute(defaultPluginDispatcher.dispatch), middleware.RouteTag("relay"), arkvideo.Envelope(), middleware.TokenAuth(), arkvideo.Query)
+	return nil
 }

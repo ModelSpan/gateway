@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strings"
 
+	"gorm.io/gorm"
+
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
@@ -33,8 +35,8 @@ func (l library) prepareVideo(c *gin.Context) {
 		c.Next()
 		return
 	}
-	fields, err := common.ReadBodyJSONFields(storage, "image_urls")
-	if err != nil || !fields[0].Exists() {
+	fields, err := common.ReadBodyJSONFields(storage, "image_urls", "content", "model")
+	if err != nil || (!fields[0].Exists() && (!fields[1].Exists() || standardArkModel(fields[2].String()) == "")) {
 		c.Next()
 		return
 	}
@@ -44,9 +46,45 @@ func (l library) prepareVideo(c *gin.Context) {
 		return
 	}
 	refs := body["image_urls"]
+	var parts []map[string]json.RawMessage
+	var positions []int
+	var mediaTypes, images []string
+	native := fields[1].Exists() && !fields[0].Exists()
 	var modelName string
 	_ = json.Unmarshal(body["model"], &modelName)
 	modelName = strings.ToLower(modelName)
+	if alias := standardArkModel(modelName); alias != "" {
+		modelName = alias
+	}
+	if native {
+		if err := common.Unmarshal(body["content"], &parts); err != nil {
+			respondError(c, problem(400, "invalid_references", "Invalid content array"))
+			return
+		}
+		for i, part := range parts {
+			var typ string
+			_ = common.Unmarshal(part["type"], &typ)
+			var media struct {
+				URL string `json:"url"`
+			}
+			switch typ {
+			case "image_url", "video_url", "audio_url":
+			default:
+				continue
+			}
+			if err := common.Unmarshal(part[typ], &media); err != nil || media.URL == "" {
+				respondError(c, problem(400, "invalid_references", "Invalid reference URL"))
+				return
+			}
+			images = append(images, media.URL)
+			mediaTypes = append(mediaTypes, strings.TrimSuffix(typ, "_url"))
+			positions = append(positions, i)
+		}
+		if len(images) == 0 {
+			c.Next()
+			return
+		}
+	}
 	limit := rutyReferenceImageLimits[modelName]
 	if limit == 0 {
 		// A local asset URI must never be sent to a different video model.
@@ -67,8 +105,7 @@ func (l library) prepareVideo(c *gin.Context) {
 	if modelName == "seedance-2-5-flash" && strings.EqualFold(resolution, "1080p") {
 		limit = 10
 	}
-	var images []string
-	if json.Unmarshal(refs, &images) != nil || len(images) == 0 || len(images) > limit {
+	if (!native && common.Unmarshal(refs, &images) != nil) || len(images) == 0 || (!native && len(images) > limit) {
 		respondError(c, invalidReferenceCount(limit))
 		return
 	}
@@ -84,7 +121,25 @@ func (l library) prepareVideo(c *gin.Context) {
 			}
 			continue
 		}
-		row, err := owned(db, owner, kindImage, id)
+		var row resource
+		var err error
+		kind := kindImage
+		if native {
+			kind = mediaTypes[i]
+		}
+		if validNative("ark_"+kind, id) {
+			ark := configuredARK()
+			channel, loadErr := l.loadChannel(ark.channelID)
+			if loadErr != nil || !ark.paired(channel) {
+				err = gorm.ErrRecordNotFound
+			} else {
+				err = ark.resources(db, owner, channel).Where("kind = ? AND native_id = ?", "ark_"+kind, id).Take(&row).Error
+			}
+		} else if kind == kindImage {
+			row, err = owned(db, owner, kind, id)
+		} else {
+			err = gorm.ErrRecordNotFound
+		}
 		if err != nil {
 			respondError(c, err)
 			return
@@ -93,7 +148,7 @@ func (l library) prepareVideo(c *gin.Context) {
 			respondError(c, problem(http.StatusConflict, "asset_not_ready", "The asset must be active before it can be used"))
 			return
 		}
-		if binding.ID != "" && (binding.Provider != row.Provider || binding.ChannelID != row.ChannelID || binding.AccountHash != row.AccountHash) {
+		if binding.ID != "" && !sameAssetAccount(binding, row) {
 			respondError(c, problem(http.StatusBadRequest, "incompatible_asset_accounts", "Reference assets must use the same asset channel and upstream account"))
 			return
 		}
@@ -105,7 +160,7 @@ func (l library) prepareVideo(c *gin.Context) {
 		// integration and let channel selection use its usual model rules.
 		for _, id := range l.channelIDs {
 			channel, err := l.loadChannel(id)
-			if err == nil && channel.referenceLimits()[modelName] >= len(images) {
+			if err == nil && (native && channel.pluginKey == tokenStackPlugin || channel.referenceLimits()[modelName] >= len(images)) {
 				channel.markImages(c, images)
 			}
 		}
@@ -122,7 +177,7 @@ func (l library) prepareVideo(c *gin.Context) {
 		respondError(c, problem(http.StatusBadRequest, "asset_model_unsupported", "This model cannot use assets from the selected library"))
 		return
 	}
-	if len(images) > limit {
+	if !native && len(images) > limit {
 		respondError(c, invalidReferenceCount(limit))
 		return
 	}
@@ -131,12 +186,35 @@ func (l library) prepareVideo(c *gin.Context) {
 		respondError(c, deniedChannel())
 		return
 	}
-	body["image_urls"], err = json.Marshal(images)
+	if native {
+		for i, index := range positions {
+			part := parts[index]
+			key := mediaTypes[i] + "_url"
+			var m map[string]json.RawMessage
+			if err = common.Unmarshal(part[key], &m); err != nil {
+				respondError(c, err)
+				return
+			}
+			m["url"], err = common.Marshal(images[i])
+			if err != nil {
+				respondError(c, err)
+				return
+			}
+			part[key], err = common.Marshal(m)
+			if err != nil {
+				respondError(c, err)
+				return
+			}
+		}
+		body["content"], err = common.Marshal(parts)
+	} else {
+		body["image_urls"], err = common.Marshal(images)
+	}
 	if err != nil {
 		respondError(c, err)
 		return
 	}
-	data, err := json.Marshal(body)
+	data, err := common.Marshal(body)
 	if err != nil {
 		respondError(c, err)
 		return
@@ -204,4 +282,25 @@ func LimitVideoSubmitRetries(c *gin.Context) {
 			Rank: dto.PinRankOriginTask, RetryMode: dto.PinRetrySingleAttempt,
 		})
 	}
+}
+
+func standardArkModel(name string) string {
+	switch strings.ToLower(name) {
+	case "seedance-2-0", "doubao-seedance-2-0-260128":
+		return "seedance-2-0"
+	case "seedance-2-5", "doubao-seedance-2-5-260628":
+		return "seedance-2-5"
+	default:
+		return ""
+	}
+}
+
+func sameAssetAccount(left, right resource) bool {
+	if left.Provider != right.Provider || left.ChannelID != right.ChannelID {
+		return false
+	}
+	if left.Provider == providerArk {
+		return left.ArkAccount != "" && left.ArkAccount == right.ArkAccount
+	}
+	return left.AccountHash == right.AccountHash
 }

@@ -2,6 +2,7 @@ package service
 
 import (
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/gin-gonic/gin"
@@ -18,6 +19,9 @@ func TaskExecutionSnapshotFromContext(ctx *gin.Context) *model.TaskExecutionSnap
 	}
 	if ctx.Request != nil && ctx.Request.URL != nil {
 		snapshot.RequestPath = ctx.Request.URL.Path
+		if common.GetContextKeyString(ctx, constant.ContextKeyReservedTaskID) != "" && ctx.FullPath() != "" {
+			snapshot.RequestPath = ctx.FullPath()
+		}
 	}
 
 	pinnedValue, exists := ctx.Get(pluginruntime.ContextKeyPinnedPlugin)

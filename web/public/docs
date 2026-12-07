@@ -87,6 +87,7 @@
       <a href="#conventions">通用约定</a>
       <a href="#models">查询模型</a>
       <a href="#submit">提交任务</a>
+      <a href="#ark">方舟格式</a>
       <a href="#assets">参考图和素材库</a>
       <a href="#result">查询任务</a>
       <a href="#download">下载视频</a>
@@ -169,7 +170,7 @@ export MODELSPAN_API_KEY="sk-替换为你的完整密钥"</code></pre>
             </tbody>
           </table>
         </div>
-        <p class="note">提交前用 <code>GET /v1/models</code> 确认当前密钥可以访问所选模型。生成 4K 视频请使用 <code>seedance-2-5</code> 并设置 <code>"resolution": "4k"</code>。</p>
+        <p class="note">目前提供 2.0 和 2.5 标准版，2.0-fast、2.0-mini、2.5-flash 尚未开放。提交前用 <code>GET /v1/models</code> 确认当前密钥可以访问所选模型。生成 4K 视频请使用 <code>seedance-2-5</code> 并设置 <code>"resolution": "4k"</code>。</p>
       </section>
 
       <section id="submit" aria-labelledby="submit-title">
@@ -186,6 +187,10 @@ export MODELSPAN_API_KEY="sk-替换为你的完整密钥"</code></pre>
               <tr><td><code>resolution</code></td><td>string</td><td>否</td><td>默认 <code>480p</code>，可选值见模型表。</td></tr>
               <tr><td><code>n</code></td><td>integer</td><td>否</td><td>每次生成 1 个视频，传值时使用 <code>1</code>。</td></tr>
               <tr><td><code>image_urls</code></td><td>array of strings</td><td>否</td><td>公开 HTTPS 图片地址或素材库的 <code>asset://</code> 地址。数量上限见<a href="#assets">参考图和素材库</a>。</td></tr>
+              <tr><td><code>ratio</code> / <code>seed</code></td><td>string / integer</td><td>否</td><td>画幅比例与随机种子，取值见<a href="#ark">方舟格式</a>。</td></tr>
+              <tr><td><code>generate_audio</code> / <code>watermark</code></td><td>boolean</td><td>否</td><td>控制生成音轨和画面水印，可显式传入 false。</td></tr>
+              <tr><td><code>callback_url</code></td><td>string</td><td>否</td><td>公网 HTTPS 回调地址。回调使用当前接口的任务 ID 和查询格式。</td></tr>
+              <tr><td><code>draft</code></td><td>boolean</td><td>否</td><td>2.5 标准版支持 480p 样片。需要用方舟任务号把样片转成正式片时，从<a href="#ark">方舟格式</a>提交。</td></tr>
             </tbody>
           </table>
         </div>
@@ -214,6 +219,56 @@ export MODELSPAN_API_KEY="sk-替换为你的完整密钥"</code></pre>
         </figure>
         <p>收到 HTTP 200 后，将 <code>id</code> 与你自己的业务订单关联。这里的成功表示任务已提交，成片由后续查询确认。</p>
         <p class="note">提交连接超时且未收到任务 ID 时，先在<a href="/usage-logs">使用日志</a>中核对或联系管理员。再次提交可能创建另一个计费任务。</p>
+      </section>
+
+      <section id="ark" aria-labelledby="ark-title">
+        <h2 id="ark-title">方舟格式</h2>
+        <p>已开通方舟格式的账号可以使用 ModelSpan API Key 调用 <code>POST /api/v3/contents/generations/tasks</code>。使用 <code>content</code> 描述输入，<code>duration</code> 的单位是秒。</p>
+        <figure>
+          <figcaption>创建 2.0 标准版竖屏视频 · 每笔业务订单设置一个独立的幂等键</figcaption>
+          <pre><code>curl --fail-with-body -sS "$MODELSPAN_ORIGIN/api/v3/contents/generations/tasks" \
+  -H "Authorization: Bearer $MODELSPAN_API_KEY" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: $ORDER_ID" \
+  -d '{"model":"seedance-2-0","content":[{"type":"text","text":"一片银杏叶缓缓落下，背景是蓝天"}],"resolution":"480p","duration":4,"ratio":"9:16","seed":42,"generate_audio":false,"watermark":true}'</code></pre>
+        </figure>
+        <p>创建成功时，响应只有 <code>id</code>，值为火山签发的 <code>cgt-…</code>。若返回 HTTP 503 和 <code>TaskIdPending</code>，表示任务已经预留、正在等待火山接单。按 <code>Retry-After</code> 等待，使用同一个 <code>Idempotency-Key</code> 和请求体重试。其他业务订单使用新键。</p>
+        <figure>
+          <figcaption>查询 · TASK_ID 填本单创建响应中的完整 id</figcaption>
+          <pre><code>curl --fail-with-body -sS "$MODELSPAN_ORIGIN/api/v3/contents/generations/tasks/$TASK_ID" \
+  -H "Authorization: Bearer $MODELSPAN_API_KEY"</code></pre>
+        </figure>
+        <p>查询返回 <code>status</code>。成功状态为 <code>succeeded</code>，<code>content.video_url</code> 是有时效的火山原片下载链接。<code>resolution</code> 和 <code>duration</code> 为回执规格，<code>usage.completion_tokens</code> 和 <code>usage.total_tokens</code> 为该任务实际用量。</p>
+        <figure>
+          <figcaption>2.0 实测查询回包节选 · 4 秒竖屏参考图任务</figcaption>
+          <pre><code>{
+  "id": "cgt-20261207163706-xsajk",
+  "status": "succeeded",
+  "resolution": "480p",
+  "ratio": "9:16",
+  "duration": 4,
+  "seed": 17,
+  "generate_audio": false,
+  "usage": {
+    "completion_tokens": 40594,
+    "total_tokens": 40594
+  }
+}</code></pre>
+        </figure>
+        <dl>
+          <dt>画幅和种子</dt><dd><code>ratio</code> 可选 16:9、9:16、1:1、4:3、3:4、21:9 或 adaptive。2.5 的首帧与首尾帧任务使用 adaptive。<code>seed</code> 为 −1 到 2147483647 的整数，−1 表示随机。</dd>
+          <dt>音轨和水印</dt><dd><code>generate_audio</code> 控制是否生成同步音轨，<code>watermark</code> 控制是否添加画面水印。</dd>
+          <dt>状态回调</dt><dd>创建时可加 <code>callback_url</code>，填写公网 HTTPS 接收地址。ModelSpan 使用 POST 向该地址发送与查询同格式的 JSON。返回 2xx 表示接收成功，接收端宜按任务号和状态去重。</dd>
+          <dt>样片转正式片</dt><dd>2.5 标准版支持 <code>"draft":true</code>，样片分辨率为 480p。样片成功后，以同一模型和新的订单幂等键提交 <code>"content":[{"type":"draft_task","draft_task":{"id":"样片的完整 cgt 任务号"}}]</code>，生成 1080p 正式片。</dd>
+        </dl>
+        <h3>方舟素材接口</h3>
+        <p>在已开通原生素材库的账号下，使用 <code>POST /?Action=操作名&amp;Version=2024-01-01</code>。可用 ModelSpan Bearer Key；使用火山 SDK 时，先用该 Key 调用 <code>POST /v1/seedance/assets/credentials</code> 领取素材接口专用的 <code>AccessKeyId</code>、<code>SecretAccessKey</code>，签名地域为 <code>cn-beijing</code>，服务为 <code>ark</code>，Endpoint 设为 ModelSpan 域名。客户侧的 <code>ProjectName</code> 可省略或填 <code>default</code>。</p>
+        <ol>
+          <li>用 <code>CreateAssetGroup</code> 发送 <code>{"Name":"角色参考","GroupType":"AIGC"}</code>，保存 <code>Result.Id</code>。</li>
+          <li>用 <code>CreateAsset</code> 发送 <code>{"GroupId":"上一步的组 ID","AssetType":"Image","URL":"你的公开 HTTPS 图片地址","Name":"角色正面"}</code>，保存返回的 <code>asset-…</code>。创建请求带上每次操作独立的 <code>Idempotency-Key</code>。使用 SDK 时可发送已签名的 <code>X-Idempotency-Key</code>。</li>
+          <li>用 <code>GetAsset</code> 发送 <code>{"Id":"完整素材号"}</code>。等 <code>Result.Status</code> 为 <code>Active</code> 后，在同一账号的生成请求 <code>content</code> 中添加 <code>{"type":"image_url","image_url":{"url":"asset://完整素材号"},"role":"reference_image"}</code>。</li>
+        </ol>
+        <p>素材组还支持 GetAssetGroup、ListAssetGroups、UpdateAssetGroup、DeleteAssetGroup；素材还支持 ListAssets、UpdateAsset、DeleteAsset。旧版素材库的 UUID 继续用于原有接口。</p>
       </section>
 
       <section id="assets" aria-labelledby="assets-title">

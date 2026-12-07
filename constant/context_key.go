@@ -3,6 +3,9 @@ package constant
 type ContextKey string
 
 const (
+	// Reserved by an authenticated server-side task submission, never from the client.
+	ContextKeyReservedTaskID ContextKey = "reserved_task_id"
+
 	ContextKeyTokenCountMeta  ContextKey = "token_count_meta"
 	ContextKeyPromptTokens    ContextKey = "prompt_tokens"
 	ContextKeyEstimatedTokens ContextKey = "estimated_tokens"

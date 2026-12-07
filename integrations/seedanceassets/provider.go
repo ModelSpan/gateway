@@ -18,6 +18,7 @@ const (
 	rutyPlugin         = "ruty-video"
 	tokenStackPlugin   = "seedance-metered"
 	providerRuty       = "ruty"
+	providerArk        = "ark"
 	providerTokenStack = "tokenstack"
 	checkedStackImages = "X-Modelspan-Metered-Images"
 )
@@ -57,6 +58,12 @@ func configuredAssetChannel(channelID int) (assetChannel, error) {
 		}
 		asset.provider, asset.backend = providerRuty, rutyClient{base, channel.Key, assetHTTP}
 	case tokenStackPlugin:
+		if base == "https://ark.cn-beijing.volces.com" && channelID == common.GetEnvOrDefault("MODELSPAN_ARK_ASSET_CHANNEL", 0) && common.GetEnvOrDefaultString("MODELSPAN_ARK_ASSET_MODE", "verified") == "direct" {
+			// This account is available exclusively through the native Action
+			// handler. Its runtime API key only signs media-reference markers.
+			asset.provider = providerArk
+			return asset, nil
+		}
 		if base != "https://corp.tokenstack.cc" {
 			return assetChannel{}, unavailable
 		}
@@ -68,11 +75,19 @@ func configuredAssetChannel(channelID int) (assetChannel, error) {
 }
 
 func (a assetChannel) matches(row resource) bool {
-	return row.Provider == a.provider && row.ChannelID == a.id && row.AccountHash == a.accountHash
+	if row.Provider != a.provider || row.ChannelID != a.id {
+		return false
+	}
+	if a.provider == providerArk {
+		// Runtime keys may be rotated for the same generation endpoint. Native
+		// resources belong to the separately verified official asset account.
+		return row.ArkAccount != "" && row.ArkAccount == configuredARK().account()
+	}
+	return row.AccountHash == a.accountHash
 }
 
 func (a assetChannel) referenceLimits() map[string]int {
-	if a.provider == providerTokenStack {
+	if a.pluginKey == tokenStackPlugin {
 		return tokenStackReferenceImageLimits
 	}
 	return rutyReferenceImageLimits

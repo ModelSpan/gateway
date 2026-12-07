@@ -69,6 +69,7 @@ func configuredLibrary() library {
 		common.GetEnvOrDefault("MODELSPAN_DEFAULT_ASSET_CHANNEL", 0),
 		common.GetEnvOrDefault("MODELSPAN_TOKENSTACK_ASSET_CHANNEL", 0),
 		common.GetEnvOrDefault("MODELSPAN_RUTY_ASSET_CHANNEL", 0),
+		common.GetEnvOrDefault("MODELSPAN_ARK_ASSET_CHANNEL", 0),
 	} {
 		if id > 0 && !slices.Contains(channelIDs, id) {
 			channelIDs = append(channelIDs, id)
@@ -95,7 +96,17 @@ func Register(engine *gin.Engine) error {
 			return fmt.Errorf("migrate ModelSpan Seedance assets: %w", err)
 		}
 	}
-	lib.routes(engine.Group(assetPrefix, middleware.RouteTag("relay"), middleware.TokenAuth(), middleware.UserCriticalRateLimit("seedance_assets")))
+	routes := engine.Group(assetPrefix, middleware.RouteTag("relay"), middleware.TokenAuth(), middleware.UserCriticalRateLimit("seedance_assets"))
+	lib.routes(routes)
+	if ark := configuredARK(); ark.channelID > 0 {
+		if common.IsMasterNode {
+			if err := lib.db.AutoMigrate(&signatureUse{}); err != nil {
+				return err
+			}
+		}
+		routes.POST("/credentials", issueSDKPair)
+		engine.POST("/", middleware.RouteTag("relay"), arkGuard, middleware.GlobalAPIRateLimit(), lib.authenticateARK, middleware.TokenAuth(), middleware.UserCriticalRateLimit("seedance_assets"), finishARKGuard, ark.handler(lib))
+	}
 	return nil
 }
 
@@ -200,6 +211,9 @@ func (l library) createGroup(c *gin.Context) {
 		channel, err := l.loadChannel(channelID)
 		if err != nil {
 			loadErr = err
+			continue
+		}
+		if channel.provider == providerArk {
 			continue
 		}
 		if _, allowed := allowedChannelGroup(c, channel, ""); !allowed {

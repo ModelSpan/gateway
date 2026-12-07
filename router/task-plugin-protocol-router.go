@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/QuantumNous/new-api/controller"
+	"github.com/QuantumNous/new-api/integrations/arkvideo"
 	"github.com/QuantumNous/new-api/integrations/seedanceassets"
 	"github.com/QuantumNous/new-api/middleware"
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
@@ -44,14 +45,7 @@ func taskPluginProtocolHandlers(protocol, operation string) ([]gin.HandlerFunc, 
 			},
 		}, nil
 	case "openai_video.create":
-		return []gin.HandlerFunc{
-			middleware.RouteTag("relay"), middleware.TokenAuth(), middleware.SystemPerformanceCheck(),
-			seedanceassets.PrepareVideoReferences(), middleware.RouteTaskPluginEndpoint(), middleware.TaskPluginEndpointOnly(middleware.ModelRequestRateLimit()), middleware.PrepareTaskPluginEndpoint(), middleware.Distribute(),
-			func(c *gin.Context) {
-				seedanceassets.LimitVideoSubmitRetries(c)
-				controller.RelayTaskPluginEndpoint(c, controller.RelayTask)
-			},
-		}, nil
+		return append([]gin.HandlerFunc{middleware.RouteTag("relay"), middleware.TokenAuth(), arkvideo.OpenAICallback()}, videoSubmitHandlers()...), nil
 	case "openai_responses.retrieve":
 		return []gin.HandlerFunc{middleware.RouteTag("relay"), middleware.TokenAuth(), controller.RetrieveTaskPluginResponse}, nil
 	case "openai_video.retrieve":
@@ -60,5 +54,18 @@ func taskPluginProtocolHandlers(protocol, operation string) ([]gin.HandlerFunc, 
 		return []gin.HandlerFunc{middleware.RouteTag("relay"), middleware.TokenAuth(), controller.VideoProxy}, nil
 	default:
 		return nil, fmt.Errorf("host protocol registry operation %s.%s has no handler", protocol, operation)
+	}
+}
+
+// Both video wire formats run the same checks, selection and settlement.
+func videoSubmitHandlers() []gin.HandlerFunc {
+	return []gin.HandlerFunc{
+		middleware.SystemPerformanceCheck(), seedanceassets.PrepareVideoReferences(),
+		middleware.RouteTaskPluginEndpoint(), middleware.TaskPluginEndpointOnly(middleware.ModelRequestRateLimit()),
+		middleware.PrepareTaskPluginEndpoint(), middleware.Distribute(),
+		func(c *gin.Context) {
+			seedanceassets.LimitVideoSubmitRetries(c)
+			controller.RelayTaskPluginEndpoint(c, controller.RelayTask)
+		},
 	}
 }

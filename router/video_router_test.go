@@ -1,8 +1,16 @@
 package router
 
 import (
+	"fmt"
+	"github.com/QuantumNous/new-api/integrations/arkvideo"
+	"github.com/QuantumNous/new-api/relay"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/billing_setting"
+	"github.com/QuantumNous/new-api/setting/config"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -224,5 +232,130 @@ func TestGetOpenAIVideoRouteHandsNativeXAITaskToPluginQuery(t *testing.T) {
 			assert.Equal(t, testCase.wantObject, response["object"])
 			assert.NotContains(t, recorder.Body.String(), "xai-private-1")
 		})
+	}
+}
+
+// Exercise the real task submit/settle pipeline against a local provider, with
+// a second eligible account available when the customer upgrades their draft.
+func TestModelSpanDraftToFinalThroughPublicVideoAPIs(t *testing.T) {
+	h := newRelayHarness(t)
+	source, err := os.ReadFile("../integrations/tokenstack/plugin.js")
+	require.NoError(t, err)
+	registerRelayPlugin(t, string(source))
+	oldExpr, err := common.Marshal(billing_setting.GetPluginBillingExprCopy())
+	require.NoError(t, err)
+	setExpr := func(value string) {
+		require.NoError(t, config.UpdateConfigFromMap(config.GlobalConfig.Get("billing_setting"), map[string]string{"plugin_billing_expr": value}))
+	}
+	prices, err := common.Marshal(map[string]string{"seedance-metered::seedance-2-5": `u("resolution") == "1080p" ? tier("final", u("tokens") * 2 / 1000000) : tier("sample", u("tokens") / 1000000)`})
+	require.NoError(t, err)
+	setExpr(string(prices))
+	t.Cleanup(func() { setExpr(string(oldExpr)) })
+	previousAdaptor := service.GetTaskAdaptorFunc
+	service.GetTaskAdaptorFunc = func(p constant.TaskPlatform) service.TaskPollingAdaptor { return relay.GetTaskAdaptor(p) }
+	t.Cleanup(func() { service.GetTaskAdaptorFunc = previousAdaptor })
+	engine := gin.New()
+	engine.Use(func(c *gin.Context) { defer common.CleanupBodyStorage(c); c.Next() })
+	require.NoError(t, model.DB.AutoMigrate(&model.SystemTask{}))
+	require.NoError(t, arkvideo.Migrate(model.DB))
+	require.NoError(t, setArkVideoRouter(engine))
+	SetTaskPluginProtocolRouter(engine)
+	type ack struct {
+		ID     string `json:"id"`
+		Status string `json:"status"`
+	}
+	call := func(method, path, payload string) ack {
+		req := httptest.NewRequest(method, path, strings.NewReader(payload))
+		req.Header.Set("Authorization", "Bearer "+relayTestToken)
+		req.Header.Set("Content-Type", "application/json")
+		r := httptest.NewRecorder()
+		engine.ServeHTTP(r, req)
+		require.Equal(t, http.StatusOK, r.Code, r.Body.String())
+		var v ack
+		require.NoError(t, common.Unmarshal(r.Body.Bytes(), &v))
+		return v
+	}
+	for i, protocol := range []string{arkvideo.Path, "/v1/videos"} {
+		h.upstream.reset()
+		original := h.pluginChannel("seedance-metered", "first-account")
+		original.Models = "seedance-2-5"
+		h.install(t, original)
+		draftID := fmt.Sprintf("cgt-20261207120000-draft%d", i)
+		finalID := fmt.Sprintf("cgt-20261207120000-final%d", i)
+		h.upstream.respond = func(w http.ResponseWriter, _ int, request capturedRequest) {
+			w.Header().Set("Content-Type", "application/json")
+			assert.Equal(t, "Bearer first-account", request.Header.Get("Authorization"))
+			isFinal := strings.Contains(request.Body, "draft_task") || strings.HasSuffix(request.URL, "/private-final")
+			id, private, r := "", "", ""
+			if isFinal {
+				id, private, r = finalID, "private-final", "1080p"
+			} else {
+				id, private, r = draftID, "private-draft", "480p"
+			}
+			if request.Method == http.MethodPost {
+				var body map[string]any
+				require.NoError(t, common.UnmarshalJsonStr(request.Body, &body))
+				assert.Equal(t, r, body["resolution"])
+				if isFinal {
+					assert.Contains(t, request.Body, draftID)
+					assert.NotContains(t, request.Body, "task_")
+					assert.NotContains(t, body, "duration")
+				} else {
+					assert.Equal(t, true, body["draft"])
+				}
+				_, _ = fmt.Fprintf(w, `{"id":"%s","volc_task_id":"%s"}`, private, id)
+				return
+			}
+			_, _ = fmt.Fprintf(w, `{"id":"%s","volc_task_id":"%s","model":"doubao-seedance-2-5-260628","status":"succeeded","draft":%t,"resolution":"%s","duration":4,"usage":{"total_tokens":1000,"completion_tokens":1000},"content":{"video_url":"https://ark-acg-cn-beijing.tos-cn-beijing.volces.com/official/%s.mp4"}}`, id, id, !isFinal, r, id)
+		}
+		poll := func(action string, official string) model.Task {
+			var job model.Task
+			q := model.DB.Where("user_id = ? AND channel_id = ? AND action = ?", h.userID, original.Id, action).Order("id DESC")
+			require.NoError(t, q.First(&job).Error)
+			upID := job.GetUpstreamTaskID()
+			require.NoError(t, service.UpdateVideoTasks(t.Context(), job.Platform, map[int][]string{original.Id: {upID}}, map[string]*model.Task{upID: &job}))
+			require.NoError(t, model.DB.First(&job, job.ID).Error)
+			require.Equal(t, model.TaskStatus(model.TaskStatusSuccess), job.Status, job.FailReason)
+			require.Equal(t, official, arkvideo.OfficialTaskID(&job))
+			return job
+		}
+		first := call(http.MethodPost, protocol, `{"model":"seedance-2-5","content":[{"type":"text","text":"A bird"}],"duration":4,"resolution":"480p","draft":true}`)
+		draft := poll("draft", draftID)
+		if protocol == arkvideo.Path {
+			assert.Equal(t, draftID, first.ID)
+		} else {
+			assert.Equal(t, draft.TaskID, first.ID)
+		}
+		high := int64(100)
+		other := h.pluginChannel("seedance-metered", "different-account")
+		other.Priority = &high
+		other.Models = "seedance-2-5"
+		require.NoError(t, other.Insert())
+		model.InitChannelCache()
+		second := call(http.MethodPost, protocol, fmt.Sprintf(`{"model":"seedance-2-5","content":[{"type":"draft_task","draft_task":{"id":"%s"}}]}`, first.ID))
+		final := poll("draft_final", finalID)
+		result := call(http.MethodGet, protocol+"/"+second.ID, "")
+		if protocol == arkvideo.Path {
+			assert.Equal(t, finalID, second.ID)
+			assert.Equal(t, "succeeded", result.Status)
+		} else {
+			assert.Equal(t, final.TaskID, second.ID)
+			assert.Equal(t, "completed", result.Status)
+		}
+		assert.Equal(t, original.Id, final.ChannelId)
+		require.NotNil(t, final.PrivateData.BillingContext)
+		require.NotNil(t, final.PrivateData.BillingContext.TieredSnapshot)
+		facts := final.PrivateData.BillingContext.TieredSnapshot.UsageFacts
+		assert.Equal(t, "1080p", facts["resolution"])
+		assert.EqualValues(t, 196425, facts["tokens"], "the 4s final inherits its owned draft duration")
+		assert.Positive(t, draft.Quota)
+		assert.Equal(t, 2*draft.Quota, final.Quota)
+		var submits int
+		for _, r := range h.upstream.captured() {
+			if r.Method == http.MethodPost {
+				submits++
+			}
+		}
+		assert.Equal(t, 2, submits)
 	}
 }

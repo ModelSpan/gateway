@@ -65,8 +65,10 @@ var defaultPluginDispatcher = &pluginRouteDispatcher{registry: jsplugin.DefaultR
 // them: GET /v1/videos/:task_id offers a task to its own plugin's query route
 // (handOffNativeTaskQuery) and the Gemini relay offers :predictLongRunning.
 var pluginHandoffRoutes = map[string]struct{}{
-	http.MethodGet + " /v1/videos/:task_id":   {},
-	http.MethodPost + " /v1beta/models/*path": {},
+	http.MethodPost + " /api/v3/contents/generations/tasks":         {},
+	http.MethodGet + " /api/v3/contents/generations/tasks/:task_id": {},
+	http.MethodGet + " /v1/videos/:task_id":                         {},
+	http.MethodPost + " /v1beta/models/*path":                       {},
 }
 
 func SetPluginRouter(outer *gin.Engine) gin.HandlerFunc {
