@@ -62,7 +62,7 @@ func videoSubmitHandlers() []gin.HandlerFunc {
 	return []gin.HandlerFunc{
 		middleware.SystemPerformanceCheck(), seedanceassets.PrepareVideoReferences(),
 		arkvideo.RouteVideoEndpoint(middleware.RouteTaskPluginEndpoint()), middleware.TaskPluginEndpointOnly(middleware.ModelRequestRateLimit()),
-		middleware.PrepareTaskPluginEndpoint(), middleware.Distribute(), arkvideo.CheckSelectedModel,
+		middleware.PrepareTaskPluginEndpointWithRejection(arkvideo.RenderVideoRejection), middleware.Distribute(), arkvideo.CheckSelectedModel,
 		func(c *gin.Context) {
 			seedanceassets.LimitVideoSubmitRetries(c)
 			controller.RelayTaskPluginEndpoint(c, controller.RelayTask)

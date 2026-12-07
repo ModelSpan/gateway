@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -253,6 +254,26 @@ func OpenAICallback() gin.HandlerFunc {
 		}
 		withEnvelope(c, func(c *gin.Context) { submitVideo(c, "openai_video") })
 	}
+}
+
+// RenderVideoRejection exposes the metered Seedance decoder's parameter
+// message without including internal candidate names in the public protocol.
+func RenderVideoRejection(c *gin.Context, name string, rejected map[string][]string) bool {
+	if ModelFamily(name) == "" {
+		return false
+	}
+	for detail, plugins := range rejected {
+		if slices.Contains(plugins, pluginKey) {
+			if id := c.GetString(common.RequestIdKey); id != "" {
+				detail = common.MessageWithRequestId(detail, id)
+			}
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": gin.H{
+				"type": "invalid_request_error", "code": "invalid_parameter", "message": detail,
+			}})
+			return true
+		}
+	}
+	return false
 }
 
 func submitVideo(c *gin.Context, format string) {

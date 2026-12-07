@@ -752,6 +752,13 @@ func TaskPluginEndpointOnly(handler gin.HandlerFunc) gin.HandlerFunc {
 // PrepareTaskPluginEndpoint normalizes a claimed shared request through the
 // candidates pinned before distribution, retaining only plugins that accept it.
 func PrepareTaskPluginEndpoint() gin.HandlerFunc {
+	return PrepareTaskPluginEndpointWithRejection(nil)
+}
+
+// PrepareTaskPluginEndpointWithRejection lets a public protocol render its own
+// validation error after every candidate declined, before any channel is used.
+// The map associates each validation message with the plugins that returned it.
+func PrepareTaskPluginEndpointWithRejection(renderRejection func(*gin.Context, string, map[string][]string) bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		pinnedValue, exists := c.Get(pluginruntime.ContextKeyPinnedEndpoint)
 		pinned, ok := pinnedValue.(pluginruntime.PinnedEndpoint)
@@ -902,6 +909,9 @@ func PrepareTaskPluginEndpoint() gin.HandlerFunc {
 			}
 		}
 		if len(accepted) == 0 {
+			if renderRejection != nil && renderRejection(c, pinned.Model, rejectedPlugins) {
+				return
+			}
 			if len(candidates) > 1 {
 				for index, detail := range failures {
 					failures[index] = strings.Join(rejectedPlugins[detail], ", ") + ": " + detail

@@ -364,6 +364,8 @@ func TestModelSpanDraftToFinalThroughPublicVideoAPIs(t *testing.T) {
 	}
 
 	t.Run("variants route by official ID and customer alias", func(t *testing.T) {
+		server := httptest.NewServer(engine)
+		t.Cleanup(server.Close)
 		for key, path := range map[string]string{"doubao": "../plugins/tasks/doubao/plugin.js", "ruty-video": "../integrations/ruty/plugin.js"} {
 			if _, installed := jsplugin.DefaultRegistry.Get(key); !installed {
 				source, err := os.ReadFile(path)
@@ -389,6 +391,23 @@ func TestModelSpanDraftToFinalThroughPublicVideoAPIs(t *testing.T) {
 			}))
 			setExpr(fmt.Sprintf(`{%q:%q}`, "seedance-metered::"+id, price))
 			h.upstream.reset()
+			empty := fmt.Sprintf(`{"model":%q,"prompt":"","seconds":4,"resolution":"480p"}`, short)
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+"/v1/videos", strings.NewReader(empty))
+			require.NoError(t, err)
+			req.Header.Set("Authorization", "Bearer "+relayTestToken)
+			req.Header.Set("Content-Type", "application/json")
+			response, err := server.Client().Do(req)
+			require.NoError(t, err)
+			var problem struct {
+				Error struct{ Type, Code, Message string }
+			}
+			require.NoError(t, common.DecodeJson(response.Body, &problem))
+			require.NoError(t, response.Body.Close())
+			assert.Equal(t, http.StatusBadRequest, response.StatusCode)
+			assert.Equal(t, "invalid_request_error", problem.Error.Type)
+			assert.Equal(t, "invalid_parameter", problem.Error.Code)
+			assert.Equal(t, "Use a non-empty video prompt of at most 4000 characters", problem.Error.Message)
+			assert.Empty(t, h.upstream.captured())
 			cgt := fmt.Sprintf("cgt-20261207120001-variant%d", i)
 			const image = "https://media.example.org/ref.png"
 			h.upstream.respond = func(w http.ResponseWriter, _ int, req capturedRequest) {
