@@ -1,6 +1,15 @@
 # ModelSpan Seedance 视频 API
 
-已有火山方舟 SDK 的应用，将 Base URL 改为 `https://tk12.karsop.cn/api/v3`，并使用 ModelSpan API Key。使用 New API 的应用可直接调用 `/v1/videos`。两种接口均返回火山原片的签名地址。请在创建任务的接口下查询结果。
+**Seedance 2.0 标准版和 Seedance 2.5 标准版均支持火山方舟原生视频协议。** 两款也支持 New API。创建视频时，按所用协议复制对应的模型 ID。
+
+| 模型 | 火山方舟原生模型 ID | New API 模型 ID |
+| --- | --- | --- |
+| Seedance 2.0 标准版 | `doubao-seedance-2-0-260128` | `seedance-2-0` |
+| Seedance 2.5 标准版 | `doubao-seedance-2-5-260628` | `seedance-2-5` |
+
+**确认你的 Key 能用哪款**　用自己的 ModelSpan API Key 调用 `GET /api/v3/models`。返回的 `data[].id` 就是这把 Key 可以填写的方舟模型 ID。[查看查询命令](#模型)
+
+Seedance 2.0 Fast、2.0 Mini 和 2.5 Flash 暂未开放。
 
 | 接入协议 | 创建任务 | 返回的任务号 | 完成状态 | 成片地址 |
 | --- | --- | --- | --- | --- |
@@ -19,25 +28,33 @@ export MODELSPAN_API_KEY="替换为你的完整 API Key"
 export REFERENCE_IMAGE_URL="https://cdn.translate.alibaba.com/r/wanx-demo-1.png"
 ```
 
-| 模型 | 方舟原生协议的模型 ID | New API 默认接口的模型 ID | 输出分辨率 | 指定时长 |
-| --- | --- | --- | --- | --- |
-| Seedance 2.0 标准版 | `doubao-seedance-2-0-260128` | `seedance-2-0` | `480p`、`720p`、`1080p` | 4–15 秒 |
-| Seedance 2.5 标准版 | `doubao-seedance-2-5-260628` | `seedance-2-5` | `480p`、`720p`、`1080p`、`4k` | 4–30 秒 |
+| 模型 | 输出分辨率 | 指定时长 |
+| --- | --- | --- |
+| Seedance 2.0 标准版 | `480p`、`720p`、`1080p` | 4–15 秒 |
+| Seedance 2.5 标准版 | `480p`、`720p`、`1080p`、`4k` | 4–30 秒 |
 
-4K 请求使用小写 `"4k"`。方舟原生协议另支持 `duration: -1`，由模型选择时长。2.0-fast、2.0-mini、2.5-flash 和参考视频输入尚未开放。
+4K 请求使用小写 `"4k"`。方舟原生协议另支持 `duration: -1`，由模型选择时长。当前支持公网参考图，参考视频输入暂未开放。
 
 ## 火山方舟原生协议
 
-方舟 SDK 的 `base_url` 为 `https://tk12.karsop.cn/api/v3`，`api_key` 填 ModelSpan API Key。
+方舟 SDK 的 `base_url` 为 `https://tk12.karsop.cn/api/v3`，`api_key` 填 ModelSpan API Key。视频创建、查询和公网参考图可按本节接入。方舟原生私有素材库（`CreateAsset`、`asset-…`）暂未开放。
 
 ### 模型
 
-`GET /api/v3/models` 返回当前密钥可调用的模型。请求中的 `model` 使用返回的完整 `data[].id`。
+用提交视频时的同一把 Key 查询方舟原生视频模型。模型列表会随所属分组和密钥的模型权限变化。New API 的 `GET /v1/models` 用于查询其通用模型列表。
 
 ```bash
 curl --fail-with-body -sS "$MODELSPAN_ORIGIN/api/v3/models" \
-  -H "Authorization: Bearer $MODELSPAN_API_KEY" | jq -r '.data[].id'
+  -H "Authorization: Bearer $MODELSPAN_API_KEY" | jq -r 'if .error then error(.error.message) else [.data[].id] end'
 ```
+
+命令会打印模型 ID 数组。下例对应两款模型均已开通的 Key。
+
+```json
+["doubao-seedance-2-0-260128", "doubao-seedance-2-5-260628"]
+```
+
+只返回一项，就使用该项的完整 ID。HTTP 200 且 `data` 为空数组时，当前 Key 没有可用的方舟原生视频模型，可在控制台核对密钥的分组和模型权限。HTTP 401 表示鉴权失败，请检查 Bearer 请求头和密钥。
 
 ### 创建任务
 
