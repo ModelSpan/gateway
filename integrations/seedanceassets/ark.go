@@ -106,13 +106,22 @@ type arkItem struct {
 	Error             *struct{ Code, Message string } `json:",omitempty"`
 }
 
-func (item *arkItem) public(project string) {
+func namesAssetProvider(raw string) bool {
+	decoded, err := url.PathUnescape(raw)
+	value := strings.ToLower(decoded)
+	return err != nil || strings.Contains(value, providerTokenStack) || strings.Contains(value, "ruty.ai")
+}
+
+func (item *arkItem) public(project, sourceURL string) {
 	item.ProjectName = project
 	if item.URL != "" {
 		u, err := url.Parse(item.URL)
-		if err != nil || u.Scheme != "https" || u.User != nil || u.Fragment != "" || u.Port() != "" || !(strings.HasSuffix(u.Hostname(), ".volces.com") || strings.HasSuffix(u.Hostname(), ".volcengine.com")) {
+		if err != nil || u.Scheme != "https" || u.User != nil || u.Fragment != "" || u.Port() != "" || namesAssetProvider(item.URL) || !(strings.HasSuffix(u.Hostname(), ".volces.com") || strings.HasSuffix(u.Hostname(), ".volcengine.com")) {
 			item.URL = ""
 		}
+	}
+	if item.URL == "" && item.Status == "Active" && publicMediaURL(sourceURL) && !namesAssetProvider(sourceURL) {
+		item.URL = sourceURL
 	}
 	if item.Moderation != nil && item.Moderation.Strategy != "Default" {
 		item.Moderation = nil
@@ -121,6 +130,45 @@ func (item *arkItem) public(project string) {
 		item.Error.Code = "AssetProcessingFailed"
 		item.Error.Message = "The asset could not be processed"
 	}
+}
+
+// Before the source URL was stored, only the original CreateAsset payload
+// digest was retained. Accept a returned URL for an old asset only when the
+// exact creation payload can be reconstructed, including optional fields.
+func (item arkItem) matchesOriginalSource(row resource, project string) bool {
+	payload := map[string]string{"GroupId": item.GroupID, "AssetType": item.AssetType, "URL": item.URL}
+	if row.Name != "" {
+		payload["Name"] = row.Name
+	}
+	matches := func() bool {
+		hash, err := assetPayloadHash(payload)
+		return err == nil && hash == row.PayloadHash
+	}
+	if project == "default" && matches() {
+		return true
+	}
+	payload["ProjectName"] = project
+	return matches()
+}
+
+func (item arkItem) refreshAsset(db *gorm.DB, row *resource, project string) error {
+	updates := map[string]any{}
+	if row.SourceURL == "" && item.Status == "Active" && publicMediaURL(item.URL) && !namesAssetProvider(item.URL) && item.matchesOriginalSource(*row, project) {
+		row.SourceURL = item.URL
+		updates["source_url"] = item.URL
+	}
+	uri := ""
+	if item.Status == "Active" {
+		uri = assetScheme + item.ID
+	}
+	status := strings.ToLower(item.Status)
+	if row.Status != status || row.UpstreamURI != uri {
+		updates["status"], updates["upstream_uri"] = status, uri
+	}
+	if len(updates) == 0 {
+		return nil
+	}
+	return db.Model(row).Updates(updates).Error
 }
 
 type arkResult struct {
@@ -309,6 +357,7 @@ func (a arkLibrary) dispatch(c *gin.Context, l library, ch assetChannel, action,
 			}
 			row.Kind = "ark_" + strings.ToLower(str("AssetType"))
 			row.GroupID = parent.ID
+			row.SourceURL = str("URL")
 		}
 		key, err := idempotencyKey(c)
 		if err != nil {
@@ -324,6 +373,12 @@ func (a arkLibrary) dispatch(c *gin.Context, l library, ch assetChannel, action,
 		}
 		if row.ArkAccount != a.account() || !ch.matches(row) {
 			return nil, unknownAssetCreate()
+		}
+		// reserveAsset has already verified the digest on an idempotent replay.
+		if !group && row.SourceURL == "" && !inserted {
+			if err := db.Model(&row).Update("source_url", str("URL")).Error; err != nil {
+				return nil, err
+			}
 		}
 		if row.NativeID != nil {
 			return gin.H{"Id": *row.NativeID}, nil
@@ -405,15 +460,11 @@ func (a arkLibrary) dispatch(c *gin.Context, l library, ch assetChannel, action,
 			if parent.NativeID == nil || result.GroupID != *parent.NativeID || "ark_"+strings.ToLower(result.AssetType) != row.Kind {
 				return nil, invalidResponse()
 			}
-			uri := ""
-			if result.Status == "Active" {
-				uri = assetScheme + id
-			}
-			if err := db.Model(&row).Updates(map[string]any{"status": strings.ToLower(result.Status), "upstream_uri": uri}).Error; err != nil {
+			if err := result.refreshAsset(db, &row, project); err != nil {
 				return nil, err
 			}
 		}
-		result.arkItem.public(project)
+		result.arkItem.public(project, row.SourceURL)
 		return result.arkItem, nil
 	case strings.HasPrefix(action, "Delete"):
 		err = db.Transaction(func(tx *gorm.DB) error {
@@ -547,26 +598,19 @@ func (a arkLibrary) list(c *gin.Context, db *gorm.DB, owner int, ch assetChannel
 		if (groups && eligible[item.ID] == "") || (!groups && (!validNative("ark_image", item.ID) || eligible[item.GroupID] == "")) || (a.mode != "relay" && item.ProjectName != "" && item.ProjectName != a.project) {
 			return nil, invalidResponse()
 		}
+		var row resource
 		if !groups {
-			var row resource
 			if err := a.resources(db, owner, ch).Scopes(inProject(project)).Where("native_id = ? AND kind = ? AND group_id = ?", item.ID, "ark_"+strings.ToLower(item.AssetType), eligible[item.GroupID]).Take(&row).Error; err != nil {
 				if errors.Is(err, gorm.ErrRecordNotFound) {
 					return nil, invalidResponse()
 				}
 				return nil, err
 			}
-			status := strings.ToLower(item.Status)
-			if row.Status != status {
-				uri := ""
-				if status == "active" {
-					uri = assetScheme + item.ID
-				}
-				if err := db.Model(&row).Updates(map[string]any{"status": status, "upstream_uri": uri}).Error; err != nil {
-					return nil, err
-				}
+			if err := item.refreshAsset(db, &row, project); err != nil {
+				return nil, err
 			}
 		}
-		item.public(project)
+		item.public(project, row.SourceURL)
 	}
 	if len(result.Items) > 0 {
 		out["Items"] = result.Items

@@ -654,14 +654,14 @@ func testArkAssetLifecycle(t *testing.T, mode string) {
 	// Verify both a fresh table and a real upgrade from the released UUID
 	// layout on every invocation. The namespacing is needed because PostgreSQL
 	// index names are schema-wide, including those on the actual resource table.
-	for _, layout := range []string{"fresh", "uuid", "native"} {
+	for _, layout := range []string{"fresh", "uuid", "native", "project"} {
 		suffix := strings.ReplaceAll(common.GetUUID(), "-", "")[:9]
 		table := "ms_asset_migration_" + suffix
 		var before, after []reflect.StructField
 		for f := range reflect.TypeFor[resource]().Fields() {
 			f.Tag = reflect.StructTag(strings.ReplaceAll(string(f.Tag), "idx_modelspan_asset_", "ix_"+suffix+"_"))
 			after = append(after, f)
-			if f.Name != "PublicProject" && (layout != "uuid" || f.Name != "NativeID" && f.Name != "ArkAccount") {
+			if f.Name != "SourceURL" && (layout == "project" || f.Name != "PublicProject") && (layout != "uuid" || f.Name != "NativeID" && f.Name != "ArkAccount") {
 				before = append(before, f)
 			}
 		}
@@ -675,7 +675,10 @@ func testArkAssetLifecycle(t *testing.T, mode string) {
 			for k, v := range map[string]string{"ID": oldUUID, "Kind": "image", "UpstreamID": "existing-reference", "UpstreamURI": "asset://existing-reference", "RequestKey": digest("old-idempotency")} {
 				val.FieldByName(k).SetString(v)
 			}
-			if layout == "native" {
+			if layout == "project" {
+				val.FieldByName("PublicProject").SetString("default")
+			}
+			if layout == "native" || layout == "project" {
 				id := "asset-20261201000000-old"
 				val.FieldByName("NativeID").Set(reflect.ValueOf(&id))
 				val.FieldByName("ArkAccount").SetString("old-account")
@@ -689,7 +692,14 @@ func testArkAssetLifecycle(t *testing.T, mode string) {
 			var old resource
 			require.NoError(t, db.Table(table).Where("id = ?", oldUUID).Take(&old).Error)
 			assert.Equal(t, "asset://existing-reference", old.UpstreamURI)
-			assert.Empty(t, old.PublicProject)
+			if layout == "project" {
+				assert.Equal(t, "default", old.PublicProject)
+			} else {
+				assert.Empty(t, old.PublicProject)
+			}
+			var withoutSource int64
+			require.NoError(t, db.Table(table).Where("id = ? AND source_url IS NULL", oldUUID).Count(&withoutSource).Error)
+			assert.EqualValues(t, 1, withoutSource)
 			if layout == "uuid" {
 				assert.Nil(t, old.NativeID)
 			} else {
@@ -733,6 +743,7 @@ func testArkAssetLifecycle(t *testing.T, mode string) {
 	createGroupCount, createAssetCount, officialReads := 0, 0, 0
 	refuseProof := mode == "verified"
 	var seenList bool
+	previewURL := "https://corp.tokenstack.cc/preview/test"
 	api := &http.Client{Transport: assetRoundTripper(func(req *http.Request) (*http.Response, error) {
 		writer := httptest.NewRecorder()
 		var in map[string]any
@@ -766,12 +777,12 @@ func testArkAssetLifecycle(t *testing.T, mode string) {
 			case "GetAssetGroup":
 				fmt.Fprintf(writer, `{"Result":{"Id":"%s","GroupType":"AIGC","ProjectName":"internalproject"}}`, groupID)
 			case "GetAsset":
-				fmt.Fprintf(writer, `{"Result":{"Id":"%s","GroupId":"%s","AssetType":"Image","Status":"Active","URL":"https://private.example.com/x","Private":"secret"}}`, imageID, groupID)
+				fmt.Fprintf(writer, `{"Result":{"Id":"%s","GroupId":"%s","AssetType":"Image","Status":"Active","URL":%q,"Private":"secret"}}`, imageID, groupID, previewURL)
 			default:
 				seenList = true
 				assert.Equal(t, []any{groupID}, in["Filter"].(map[string]any)["GroupIds"])
 				if action == "ListAssets" {
-					fmt.Fprintf(writer, `{"Result":{"Items":[{"Id":"%s","GroupId":"%s","AssetType":"Image","Status":"Active"}],"TotalCount":1}}`, imageID, groupID)
+					fmt.Fprintf(writer, `{"Result":{"Items":[{"Id":"%s","GroupId":"%s","AssetType":"Image","Status":"Active","URL":%q}],"TotalCount":1}}`, imageID, groupID, previewURL)
 				} else {
 					fmt.Fprintf(writer, `{"Result":{"Items":[{"Id":"%s","GroupType":"AIGC"}],"TotalCount":1}}`, groupID)
 				}
@@ -845,7 +856,8 @@ func testArkAssetLifecycle(t *testing.T, mode string) {
 	require.Equal(t, 200, resp.Code, resp.Body.String())
 	assert.Contains(t, resp.Body.String(), groupID)
 	assert.Equal(t, 1, createGroupCount)
-	addBody := fmt.Sprintf(`{"GroupId":"%s","URL":"https://example.com/cat.png","AssetType":"Image","Name":"cat"}`, groupID)
+	const customerURL = "https://example.com/cat.png?version=1&size=full"
+	addBody := fmt.Sprintf(`{"GroupId":"%s","URL":%q,"AssetType":"Image","Name":"cat"}`, groupID, customerURL)
 	resp = serve(request(path("CreateAsset"), addBody, "asset1"))
 	require.Equal(t, 200, resp.Code, resp.Body.String())
 	assert.Contains(t, resp.Body.String(), imageID)
@@ -853,7 +865,7 @@ func testArkAssetLifecycle(t *testing.T, mode string) {
 	lookup := fmt.Sprintf(`{"Id":"%s"}`, imageID)
 	resp = serve(request(path("GetAsset"), lookup, ""))
 	require.Equal(t, 200, resp.Code)
-	assert.NotContains(t, resp.Body.String(), "private.example.com")
+	assert.NotContains(t, resp.Body.String(), "tokenstack")
 	assert.NotContains(t, resp.Body.String(), "internalproject")
 	media := fmt.Sprintf(`{"model":"doubao-seedance-2-5-260628","content":[{"type":"image_url","image_url":{"url":"asset://%s"},"role":"reference_image"}]}`, imageID)
 	require.Equal(t, 200, serve(request("/video", media, "")).Code)
@@ -865,6 +877,51 @@ func testArkAssetLifecycle(t *testing.T, mode string) {
 	require.NoError(t, db.Model(&resource{}).Where("native_id = ?", imageID).Updates(map[string]any{"status": "processing", "upstream_uri": ""}).Error)
 	require.Equal(t, 200, serve(request(path("ListAssets"), `{"PageNumber":1,"PageSize":10,"Filter":{}}`, "")).Code)
 	assert.True(t, seenList)
+	checkPreview := func(want string) {
+		t.Helper()
+		detail := serve(request(path("GetAsset"), lookup, ""))
+		require.Equal(t, 200, detail.Code, detail.Body.String())
+		var result struct{ Result arkItem }
+		require.NoError(t, json.Unmarshal(detail.Body.Bytes(), &result))
+		assert.Equal(t, want, result.Result.URL)
+		assert.NotContains(t, detail.Body.String(), "tokenstack")
+		list := serve(request(path("ListAssets"), `{"PageNumber":1,"PageSize":10,"Filter":{}}`, ""))
+		require.Equal(t, 200, list.Code, list.Body.String())
+		var page struct{ Result arkResult }
+		require.NoError(t, json.Unmarshal(list.Body.Bytes(), &page))
+		require.Len(t, page.Result.Items, 1)
+		assert.Equal(t, want, page.Result.Items[0].URL)
+		assert.NotContains(t, list.Body.String(), "tokenstack")
+	}
+	checkPreview(customerURL)
+	previewURL = ""
+	checkPreview(customerURL)
+	previewURL = "https://ark-asset.cn-beijing.volcengine.com/preview"
+	checkPreview(previewURL)
+	previewURL = ""
+	for _, source := range []string{"https://corp.tokenstack.cc/media/audio.mp3", "https://cdn.ruty.ai/preview.png"} {
+		require.NoError(t, db.Model(&resource{}).Where("native_id = ?", imageID).UpdateColumn("source_url", source).Error)
+		checkPreview("")
+	}
+	// A customer asset created before source URLs were stored must not gain
+	// an unverified preview from the provider, even if the URL looks public.
+	require.NoError(t, db.Model(&resource{}).Where("native_id = ?", imageID).UpdateColumn("source_url", nil).Error)
+	previewURL = "https://cdn.example.net/unrelated.png"
+	checkPreview("")
+	previewURL = customerURL
+	checkPreview(customerURL)
+	previewURL = ""
+	checkPreview(customerURL)
+	// Old rows can also recover the source through an exact idempotent replay.
+	require.NoError(t, db.Model(&resource{}).Where("native_id = ?", imageID).UpdateColumn("source_url", nil).Error)
+	mismatch := strings.Replace(addBody, customerURL, "https://cdn.example.net/unrelated.png", 1)
+	require.Equal(t, 409, serve(request(path("CreateAsset"), mismatch, "asset1")).Code)
+	checkPreview("")
+	replay := serve(request(path("CreateAsset"), addBody, "asset1"))
+	require.Equal(t, 200, replay.Code, replay.Body.String())
+	assert.Contains(t, replay.Body.String(), imageID)
+	assert.Equal(t, 1, createAssetCount)
+	checkPreview(customerURL)
 	require.Equal(t, 200, serve(request("/video", media, "")).Code)
 	listGroup := serve(request(path("ListAssetGroups"), `{"PageNumber":1,"PageSize":10,"Filter":{"GroupType":"AIGC"}}`, ""))
 	require.Equal(t, 200, listGroup.Code)

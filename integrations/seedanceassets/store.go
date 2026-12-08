@@ -36,6 +36,7 @@ type resource struct {
 	PublicProject string  `gorm:"size:64"`
 	ArkAccount    string  `gorm:"size:64"`
 	UpstreamURI   string  `gorm:"size:512;not null"`
+	SourceURL     string  `gorm:"type:text"`
 	Name          string  `gorm:"size:64;not null"`
 	Description   string  `gorm:"size:512;not null"`
 	Status        string  `gorm:"size:20;not null"`
@@ -48,6 +49,16 @@ func (resource) TableName() string { return "modelspan_seedance_assets" }
 func digest(value string) string {
 	sum := sha256.Sum256([]byte(value))
 	return hex.EncodeToString(sum[:])
+}
+
+// This encoding is part of the persisted idempotency contract. Creation and
+// verification of historical requests must hash the same bytes.
+func assetPayloadHash(payload any) (string, error) {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return "", err
+	}
+	return digest(string(body)), nil
 }
 
 func isUUID(value string) bool {
@@ -65,12 +76,12 @@ func owned(db *gorm.DB, owner int, kind, id string) (resource, error) {
 }
 
 func reserveAsset(db *gorm.DB, channel assetChannel, row resource, idempotencyKey string, payload any) (resource, bool, error) {
-	body, err := json.Marshal(payload)
+	hash, err := assetPayloadHash(payload)
 	if err != nil {
 		return resource{}, false, err
 	}
 	row.ID = uuid.NewString()
-	row.PayloadHash = digest(string(body))
+	row.PayloadHash = hash
 	// Keep the original namespace so a retry across a default-channel switch
 	// still finds the same reservation and cannot create a second asset.
 	row.RequestKey = digest(fmt.Sprintf("modelspan:seedance:%s:%d:%s:%s", providerRuty, row.OwnerID, row.Kind, idempotencyKey))
