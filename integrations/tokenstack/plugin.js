@@ -41,7 +41,7 @@ export const meta = {
   apiVersion: 1,
   key: "seedance-metered",
   name: "Seedance Video",
-  version: "1.5.0",
+  version: "1.5.1",
   description: {
     en: "Seedance text and reference-image video with token billing",
     zh: "支持文生视频、参考图和按 token 计费的 Seedance 视频生成",
@@ -223,20 +223,24 @@ function normalizeRequest(request, spec) {
     throw new Error("Use adaptive ratio for first or last frames on this model");
   }
   if ((request.draft === true || draftID) && !spec.supportsDraft) throw new Error("Draft generation requires Seedance 2.5 Standard");
-  if (draftID && !onlyFields(request, ["model", "content", "watermark", "resolution", "output_format",
-      "return_last_frame", "execution_expires_after"])) {
+  if (draftID && request.draft === true) throw new Error("A final video requires draft to be false or omitted");
+  // The Ark gateway handles callback_url before dispatching to this driver.
+  if (draftID && !onlyFields(request, ["model", "content", "draft", "watermark", "resolution", "output_format",
+      "return_last_frame", "execution_expires_after", "service_tier", "priority", "safety_identifier"])) {
     throw new Error("A final video inherits its generation parameters from the draft");
   }
-  // Preserve OpenAI-video defaults. The native surface uses Ark defaults.
+  // The native gateway requires a final resolution; /v1/videos defaults to 1080p.
   const defaultResolution = draftID ? "1080p" : request.draft ? "480p" : ark ? "720p" : "480p";
   const resolution = request.resolution === undefined ? defaultResolution :
     typeof request.resolution === "string" ? request.resolution.toLowerCase() : "";
+  if (draftID && !["1080p", "4k"].includes(resolution)) {
+    throw new Error("Specify 1080p or 4k resolution for a final video from a draft");
+  }
   if (!Object.prototype.hasOwnProperty.call(spec.pixels, resolution)) {
     const allowed = Object.keys(spec.pixels);
     throw new Error("Use " + allowed.slice(0, -1).join(", ") + " or " + allowed[allowed.length - 1] + " for this model");
   }
   if (request.draft && resolution !== "480p") throw new Error("A draft requires 480p resolution");
-  if (draftID && resolution !== "1080p") throw new Error("A final video from a draft requires 1080p resolution");
   const defaultDuration = ark ? (is25 ? -1 : 5) : spec.defaultSeconds;
   const duration = request.seconds !== undefined ? request.seconds :
     request.duration !== undefined ? request.duration : defaultDuration;
@@ -264,9 +268,10 @@ export function buildSubmitRequest(ctx) {
     // A backend may report a concrete official version for a family or
     // deployment ID. Keep explicit official versions distinct across remaps.
     const expected = /^doubao-seedance-/.test(upstream) ? upstream : ctx.model;
-    const sameModel = !receipt || receipt === upstream || receipt === expected ||
+    const sameModel = receipt === upstream || receipt === expected ||
       (!/^doubao-seedance-/.test(expected) && modelSpec(receipt) === spec);
-    if (!origin || origin.status !== "SUCCESS" || (origin.data?.draft !== true && origin.action !== "draft") ||
+    const isDraft = origin?.data?.draft ?? (origin?.action === "draft");
+    if (!origin || origin.status !== "SUCCESS" || isDraft !== true ||
         !sameModel ||
         typeof origin.upstreamTaskId !== "string" || !/^[A-Za-z0-9_-]{1,96}$/.test(origin.upstreamTaskId)) {
       throw new Error("Use a successful draft belonging to this model and account");
@@ -277,6 +282,7 @@ export function buildSubmitRequest(ctx) {
     body.duration = duration;
   }
   for (const name of arkOptions) {
+    if (draftID && name === "draft" && ctx.baseUrl.replace(/\/+$/, "") === meta.baseUrl) continue;
     if (request[name] !== undefined) body[name] = request[name];
   }
   return {
@@ -313,6 +319,9 @@ export function parseSubmitResponse(ctx, response) {
   const officialID = response.body?.volc_task_id || id;
   const result = { taskId: id, taskData: cgtID.test(officialID) ? { volc_task_id: officialID } : {} };
   if (ctx.requestBody?.safety_identifier) result.state = { safety_identifier: ctx.requestBody.safety_identifier };
+  if (ctx.requestBody?.content?.[0]?.type === "draft_task") {
+    result.state = { ...result.state, final_resolution: (ctx.requestBody.resolution ?? "1080p").toLowerCase() };
+  }
   return result;
 }
 
@@ -326,11 +335,15 @@ export function buildQueryRequest(ctx) {
 
 export function parseTaskResult(ctx, body) {
   const status = Object.prototype.hasOwnProperty.call(statuses, body?.status) ? statuses[body.status] : "UNKNOWN";
+  if (status === "SUCCESS" && ctx.state?.final_resolution &&
+      (typeof body.resolution !== "string" || body.resolution.toLowerCase() !== ctx.state.final_resolution || body.draft === true)) {
+    return { status: "FAILURE", reason: "The completed video did not match the requested final resolution" };
+  }
   return status === "FAILURE" ? { status, reason: "Video generation failed" } : { status };
 }
 
 export function extractUsageOnComplete(ctx, result, body) {
-  if (body?.status !== "succeeded") return {};
+  if (body?.status !== "succeeded" || result?.status === "FAILURE") return {};
   const tokens = body.usage?.total_tokens;
   return Number.isSafeInteger(tokens) && tokens > 0 ? { tokens } : {};
 }

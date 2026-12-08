@@ -350,6 +350,8 @@ func submitVideo(c *gin.Context, format string) {
 		if err := resolveDraft(db, owner, body); err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				reject(c, 404, "NotFound", "The requested draft was not found.")
+			} else if errors.Is(err, errDraftResolution) {
+				reject(c, 400, "InvalidParameter", "When using draft_task, set resolution to 1080p or 4k.")
 			} else if errors.Is(err, errInvalidContent) {
 				reject(c, 400, "InvalidParameter", "Supply a content array with a valid draft task ID.")
 			} else {
@@ -432,6 +434,7 @@ func submitVideo(c *gin.Context, format string) {
 }
 
 var errInvalidContent = errors.New("invalid content")
+var errDraftResolution = errors.New("invalid draft final resolution")
 
 func resolveDraft(db *gorm.DB, owner int, body map[string]json.RawMessage) error {
 	var content []map[string]json.RawMessage
@@ -451,6 +454,10 @@ func resolveDraft(db *gorm.DB, owner int, body map[string]json.RawMessage) error
 		localID, err := LocalTaskID(db, owner, draft["id"])
 		if err != nil {
 			return err
+		}
+		var resolution string
+		if common.Unmarshal(body["resolution"], &resolution) != nil || (resolution != "1080p" && resolution != "4k") {
+			return errDraftResolution
 		}
 		item["draft_task"], _ = common.Marshal(map[string]string{"id": localID})
 		body["content"], _ = common.Marshal(content)

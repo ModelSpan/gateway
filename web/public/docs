@@ -294,12 +294,17 @@ print(job.id)
 <tr>
 <td><code>content</code></td>
 <td>array，必填</td>
-<td>文本、图像或音频内容。纯文本生成只需一个 <code>{&quot;type&quot;:&quot;text&quot;,&quot;text&quot;:&quot;…&quot;}</code> 元素，提示词最长 4,000 个字符。</td>
+<td>文本、图像或音频内容。纯文本生成只需一个 <code>{&quot;type&quot;:&quot;text&quot;,&quot;text&quot;:&quot;…&quot;}</code> 元素，提示词最长 4,000 个字符。基于样片生成正式片时，只传一个 <code>draft_task</code> 元素。</td>
 </tr>
 <tr>
-<td><code>resolution</code>、<code>duration</code></td>
-<td>string、integer</td>
-<td>普通任务默认 <code>720p</code>。省略时长时，2.0 默认为 5 秒，2.5 自动选择时长。</td>
+<td><code>resolution</code></td>
+<td>string</td>
+<td>普通任务默认 <code>720p</code>。2.5 标准版样片使用 <code>480p</code>。基于样片生成正式片时必须指定目标分辨率，见下方说明。</td>
+</tr>
+<tr>
+<td><code>duration</code></td>
+<td>integer</td>
+<td>普通任务省略时长时，2.0 默认为 5 秒，2.5 自动选择时长。基于样片生成正式片时沿用样片时长，请省略此字段。</td>
 </tr>
 <tr>
 <td><code>ratio</code></td>
@@ -349,7 +354,49 @@ print(job.id)
 </tbody></table>
 </div>
 <p><strong>参考音频</strong>　使用 <code>{&quot;type&quot;:&quot;audio_url&quot;,&quot;audio_url&quot;:{&quot;url&quot;:&quot;…&quot;},&quot;role&quot;:&quot;reference_audio&quot;}</code>。2.0 系列使用音频时需同时提供参考图。2.5 标准版和 Flash 可单独使用参考音频。图像或音频参考任务使用 2.5 系列时可指定 <code>omni_reference_task_type: &quot;reference&quot;</code>。</p>
-<p><strong>2.5 标准版样片</strong>　创建时传 <code>draft: true</code>，样片分辨率为 <code>480p</code>。样片成功后，使用相同模型再次创建任务，<code>content</code> 只传 <code>[{&quot;type&quot;:&quot;draft_task&quot;,&quot;draft_task&quot;:{&quot;id&quot;:&quot;cgt-&lt;样片任务号&gt;&quot;}}]</code>。正式片继承样片生成参数，输出 <code>1080p</code>。</p>
+<p><strong>基于样片生成正式片（仅 Seedance 2.5 标准版）</strong></p>
+<ol>
+<li>调用 <code>POST /api/v3/contents/generations/tasks</code> 创建样片。填写提示词及所需参考素材，设置 <code>&quot;draft&quot;: true</code> 和 <code>&quot;resolution&quot;: &quot;480p&quot;</code>。保存返回的 <code>cgt-…</code> 任务号，等样片状态变为 <code>succeeded</code>。</li>
+<li>再次调用同一接口，使用相同的 <code>model</code>，将样片任务号填入 <code>content[0].draft_task.id</code>，并显式指定目标 <code>resolution</code>。以下请求生成 1080p 正式片。</li>
+</ol>
+<figure><pre><code class="language-json">{
+  &quot;model&quot;: &quot;doubao-seedance-2-5-260628&quot;,
+  &quot;content&quot;: [
+    {&quot;type&quot;: &quot;draft_task&quot;, &quot;draft_task&quot;: {&quot;id&quot;: &quot;cgt-&lt;样片任务号&gt;&quot;}}
+  ],
+  &quot;draft&quot;: false,
+  &quot;resolution&quot;: &quot;1080p&quot;,
+  &quot;return_last_frame&quot;: true,
+  &quot;watermark&quot;: true,
+  &quot;output_format&quot;: &quot;mp4&quot;
+}
+</code></pre></figure>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">正式片请求字段</th>
+<th scope="col">用法</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>resolution</code></td>
+<td>必填。方舟协议允许 <code>1080p</code> 和 <code>4k</code>。ModelSpan 已支持直接生成 4K 视频，基于样片生成 4K 正式片尚待线上验证。</td>
+</tr>
+<tr>
+<td><code>draft</code></td>
+<td>省略或设为 <code>false</code>。</td>
+</tr>
+<tr>
+<td>提示词、参考素材、<code>duration</code>、<code>ratio</code>、<code>generate_audio</code>、<code>omni_reference_task_type</code></td>
+<td>自动沿用样片。正式片请求中请省略这些字段，重复传入会报错。</td>
+</tr>
+<tr>
+<td><code>output_format</code>、<code>watermark</code>、<code>return_last_frame</code>、<code>service_tier</code>、<code>execution_expires_after</code>、<code>priority</code>、<code>callback_url</code>、<code>safety_identifier</code></td>
+<td>按正式片需要重新设置。省略时使用默认值。</td>
+</tr>
+</tbody></table>
+</div>
+<p>正式片会返回新的 <code>cgt-…</code> 任务号。用新任务号查询进度与下载地址。样片和正式片分别计费，可用各自的任务号查询账单。<a href="https://docs.volcengine.com/docs/ark/seedance-2-5?lang=zh">火山方舟样片模式说明</a></p>
 <h4 id="创建成功响应">创建成功响应</h4>
 <p>HTTP 200。响应体只有 <code>id</code>。用这个方舟任务号<a href="#%E6%9F%A5%E8%AF%A2%E4%BB%BB%E5%8A%A1%E4%B8%8E%E4%B8%8B%E8%BD%BD%E5%8E%9F%E7%89%87">查询生成结果</a>或<a href="#%E6%8C%89%E4%BB%BB%E5%8A%A1%E6%9F%A5%E8%AF%A2%E8%B4%A6%E5%8D%95">查询账单</a>。</p>
 <figure><pre><code class="language-json">{&quot;id&quot;: &quot;cgt-&lt;任务号&gt;&quot;}

@@ -88,8 +88,9 @@ print(job.id)
 | 请求字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `model` | string，必填 | 模型 ID。 |
-| `content` | array，必填 | 文本、图像或音频内容。纯文本生成只需一个 `{"type":"text","text":"…"}` 元素，提示词最长 4,000 个字符。 |
-| `resolution`、`duration` | string、integer | 普通任务默认 `720p`。省略时长时，2.0 默认为 5 秒，2.5 自动选择时长。 |
+| `content` | array，必填 | 文本、图像或音频内容。纯文本生成只需一个 `{"type":"text","text":"…"}` 元素，提示词最长 4,000 个字符。基于样片生成正式片时，只传一个 `draft_task` 元素。 |
+| `resolution` | string | 普通任务默认 `720p`。2.5 标准版样片使用 `480p`。基于样片生成正式片时必须指定目标分辨率，见下方说明。 |
+| `duration` | integer | 普通任务省略时长时，2.0 默认为 5 秒，2.5 自动选择时长。基于样片生成正式片时沿用样片时长，请省略此字段。 |
 | `ratio` | string | `adaptive`、`21:9`、`16:9`、`4:3`、`1:1`、`3:4`、`9:16`。 |
 | `seed` | integer | 随机种子，取值 −1 至 2147483647。 |
 | `generate_audio`、`watermark` | boolean | 分别控制生成音轨和添加画面水印。 |
@@ -102,7 +103,33 @@ print(job.id)
 
 **参考音频**　使用 `{"type":"audio_url","audio_url":{"url":"…"},"role":"reference_audio"}`。2.0 系列使用音频时需同时提供参考图。2.5 标准版和 Flash 可单独使用参考音频。图像或音频参考任务使用 2.5 系列时可指定 `omni_reference_task_type: "reference"`。
 
-**2.5 标准版样片**　创建时传 `draft: true`，样片分辨率为 `480p`。样片成功后，使用相同模型再次创建任务，`content` 只传 `[{"type":"draft_task","draft_task":{"id":"cgt-<样片任务号>"}}]`。正式片继承样片生成参数，输出 `1080p`。
+**基于样片生成正式片（仅 Seedance 2.5 标准版）**
+
+1. 调用 `POST /api/v3/contents/generations/tasks` 创建样片。填写提示词及所需参考素材，设置 `"draft": true` 和 `"resolution": "480p"`。保存返回的 `cgt-…` 任务号，等样片状态变为 `succeeded`。
+2. 再次调用同一接口，使用相同的 `model`，将样片任务号填入 `content[0].draft_task.id`，并显式指定目标 `resolution`。以下请求生成 1080p 正式片。
+
+```json
+{
+  "model": "doubao-seedance-2-5-260628",
+  "content": [
+    {"type": "draft_task", "draft_task": {"id": "cgt-<样片任务号>"}}
+  ],
+  "draft": false,
+  "resolution": "1080p",
+  "return_last_frame": true,
+  "watermark": true,
+  "output_format": "mp4"
+}
+```
+
+| 正式片请求字段 | 用法 |
+| --- | --- |
+| `resolution` | 必填。方舟协议允许 `1080p` 和 `4k`。ModelSpan 已支持直接生成 4K 视频，基于样片生成 4K 正式片尚待线上验证。 |
+| `draft` | 省略或设为 `false`。 |
+| 提示词、参考素材、`duration`、`ratio`、`generate_audio`、`omni_reference_task_type` | 自动沿用样片。正式片请求中请省略这些字段，重复传入会报错。 |
+| `output_format`、`watermark`、`return_last_frame`、`service_tier`、`execution_expires_after`、`priority`、`callback_url`、`safety_identifier` | 按正式片需要重新设置。省略时使用默认值。 |
+
+正式片会返回新的 `cgt-…` 任务号。用新任务号查询进度与下载地址。样片和正式片分别计费，可用各自的任务号查询账单。[火山方舟样片模式说明](https://docs.volcengine.com/docs/ark/seedance-2-5?lang=zh)
 
 #### 创建成功响应
 

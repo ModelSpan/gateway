@@ -247,7 +247,7 @@ func TestModelSpanDraftToFinalThroughPublicVideoAPIs(t *testing.T) {
 	setExpr := func(value string) {
 		require.NoError(t, config.UpdateConfigFromMap(config.GlobalConfig.Get("billing_setting"), map[string]string{"plugin_billing_expr": value}))
 	}
-	prices, err := common.Marshal(map[string]string{"seedance-metered::seedance-2-5": `u("resolution") == "1080p" ? tier("final", u("tokens") * 2 / 1000000) : tier("sample", u("tokens") / 1000000)`})
+	prices, err := common.Marshal(map[string]string{"seedance-metered::seedance-2-5": `u("resolution") == "480p" ? tier("sample", u("tokens") / 1000000) : tier("final", u("tokens") * 2 / 1000000)`})
 	require.NoError(t, err)
 	setExpr(string(prices))
 	t.Cleanup(func() { setExpr(string(oldExpr)) })
@@ -279,7 +279,16 @@ func TestModelSpanDraftToFinalThroughPublicVideoAPIs(t *testing.T) {
 		require.NoError(t, common.Unmarshal(r.Body.Bytes(), &v))
 		return v
 	}
-	for i, protocol := range []string{arkvideo.Path, "/v1/videos"} {
+	for i, tc := range []struct {
+		protocol   string
+		resolution string
+		tokens     int
+	}{
+		{arkvideo.Path, "1080p", 196425},
+		{arkvideo.Path, "4k", 785700},
+		{"/v1/videos", "1080p", 196425},
+	} {
+		protocol := tc.protocol
 		h.upstream.reset()
 		original := h.pluginChannel("seedance-metered", "first-account")
 		original.Models = "seedance-2-5"
@@ -292,7 +301,7 @@ func TestModelSpanDraftToFinalThroughPublicVideoAPIs(t *testing.T) {
 			isFinal := strings.Contains(request.Body, "draft_task") || strings.HasSuffix(request.URL, "/private-final")
 			id, private, r := "", "", ""
 			if isFinal {
-				id, private, r = finalID, "private-final", "1080p"
+				id, private, r = finalID, "private-final", tc.resolution
 			} else {
 				id, private, r = draftID, "private-draft", "480p"
 			}
@@ -304,6 +313,11 @@ func TestModelSpanDraftToFinalThroughPublicVideoAPIs(t *testing.T) {
 					assert.Contains(t, request.Body, draftID)
 					assert.NotContains(t, request.Body, "task_")
 					assert.NotContains(t, body, "duration")
+					if protocol == arkvideo.Path {
+						assert.Equal(t, true, body["return_last_frame"])
+						assert.Equal(t, true, body["watermark"])
+						assert.Equal(t, "mp4", body["output_format"])
+					}
 				} else {
 					assert.Equal(t, true, body["draft"])
 				}
@@ -336,7 +350,30 @@ func TestModelSpanDraftToFinalThroughPublicVideoAPIs(t *testing.T) {
 		other.Models = "seedance-2-5"
 		require.NoError(t, other.Insert())
 		model.InitChannelCache()
-		second := call(http.MethodPost, protocol, fmt.Sprintf(`{"model":"seedance-2-5","content":[{"type":"draft_task","draft_task":{"id":"%s"}}]}`, first.ID))
+		finalBody := map[string]any{
+			"model":   "seedance-2-5",
+			"content": []any{map[string]any{"type": "draft_task", "draft_task": map[string]string{"id": first.ID}}},
+		}
+		if protocol == arkvideo.Path {
+			for _, invalid := range []string{"", "720p"} {
+				if invalid != "" {
+					finalBody["resolution"] = invalid
+				}
+				payload, err := common.Marshal(finalBody)
+				require.NoError(t, err)
+				resp := send(http.MethodPost, protocol, string(payload), relayTestToken)
+				require.Equal(t, http.StatusBadRequest, resp.Code)
+				assert.JSONEq(t, `{"error":{"code":"InvalidParameter","message":"When using draft_task, set resolution to 1080p or 4k."}}`, resp.Body.String())
+			}
+			finalBody["draft"] = false
+			finalBody["resolution"] = tc.resolution
+			finalBody["return_last_frame"] = true
+			finalBody["watermark"] = true
+			finalBody["output_format"] = "mp4"
+		}
+		payload, err := common.Marshal(finalBody)
+		require.NoError(t, err)
+		second := call(http.MethodPost, protocol, string(payload))
 		final := poll("draft_final", finalID)
 		result := call(http.MethodGet, protocol+"/"+second.ID, "")
 		if protocol == arkvideo.Path {
@@ -350,8 +387,8 @@ func TestModelSpanDraftToFinalThroughPublicVideoAPIs(t *testing.T) {
 		require.NotNil(t, final.PrivateData.BillingContext)
 		require.NotNil(t, final.PrivateData.BillingContext.TieredSnapshot)
 		facts := final.PrivateData.BillingContext.TieredSnapshot.UsageFacts
-		assert.Equal(t, "1080p", facts["resolution"])
-		assert.EqualValues(t, 196425, facts["tokens"], "the 4s final inherits its owned draft duration")
+		assert.Equal(t, tc.resolution, facts["resolution"])
+		assert.EqualValues(t, tc.tokens, facts["tokens"], "the 4s final inherits its owned draft duration")
 		assert.Positive(t, draft.Quota)
 		assert.Equal(t, 2*draft.Quota, final.Quota)
 		var submits int
@@ -538,7 +575,7 @@ func TestModelSpanDraftToFinalThroughPublicVideoAPIs(t *testing.T) {
 		assert.Equal(t, []string{current}, getModels(adminPin))
 		r = send(http.MethodPost, arkvideo.Path, text(old, false), adminPin)
 		require.Equal(t, http.StatusNotFound, r.Code, r.Body.String())
-		final := fmt.Sprintf(`{"model":%q,"content":[{"type":"draft_task","draft_task":{"id":%q}}]}`, old, draftID)
+		final := fmt.Sprintf(`{"model":%q,"resolution":"1080p","content":[{"type":"draft_task","draft_task":{"id":%q}}]}`, old, draftID)
 		r = send(http.MethodPost, arkvideo.Path, final, relayTestToken)
 		require.Equal(t, http.StatusNotFound, r.Code, r.Body.String())
 		assert.Empty(t, h.upstream.captured())

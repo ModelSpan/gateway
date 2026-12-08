@@ -209,7 +209,8 @@ func TestSeedanceProtocol(t *testing.T) {
 		localID := "task_local"
 		realID := "cgt-20261203120000-abcde"
 		body := object{"content": []any{object{"type": "draft_task", "draft_task": object{"id": localID}}},
-			"watermark": false, "output_format": "mov", "return_last_frame": true, "execution_expires_after": 3600}
+			"resolution": "1080p", "watermark": false, "output_format": "mov", "return_last_frame": true, "execution_expires_after": 3600,
+			"service_tier": "default", "priority": 0, "safety_identifier": "client-b"}
 		intent, err := plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "decodeRequest"},
 			object{"model": model, "body": object{"kind": "json", "value": body}})
 		require.NoError(t, err)
@@ -224,7 +225,7 @@ func TestSeedanceProtocol(t *testing.T) {
 		require.NoError(t, err)
 		assert.JSONEq(t, `{"model":"doubao-seedance-2-5-260628","content":[
 			{"type":"draft_task","draft_task":{"id":"cgt-20261203120000-abcde"}}],"resolution":"1080p","watermark":false,
-			"output_format":"mov","return_last_frame":true,"execution_expires_after":3600}`,
+			"output_format":"mov","return_last_frame":true,"execution_expires_after":3600,"service_tier":"default","priority":0,"safety_identifier":"client-b"}`,
 			jsonText(t, v["body"]))
 		v, err = call("extractUsage", ctx)
 		require.NoError(t, err)
@@ -233,7 +234,67 @@ func TestSeedanceProtocol(t *testing.T) {
 		v, err = call("extractUsage", ctx)
 		require.NoError(t, err)
 		assert.JSONEq(t, `{"resolution":"1080p","tokens":196425}`, jsonText(t, v))
+
+		delete(body, "resolution")
+		v, err = call("buildSubmitRequest", ctx)
+		require.NoError(t, err)
+		assert.Equal(t, "1080p", v["body"].(object)["resolution"])
+		v, err = call("parseSubmitResponse", ctx, object{"body": object{"id": realID}})
+		require.NoError(t, err)
+		assert.Equal(t, "1080p", v["state"].(object)["final_resolution"])
+
+		body["resolution"], body["draft"] = "4k", false
+		v, err = call("buildSubmitRequest", ctx)
+		require.NoError(t, err)
+		assert.Equal(t, false, v["body"].(object)["draft"])
+		ctx["baseUrl"] = "https://corp.tokenstack.cc/"
+		v, err = call("buildSubmitRequest", ctx)
+		require.NoError(t, err)
+		assert.NotContains(t, v["body"], "draft")
+		assert.Equal(t, "4k", v["body"].(object)["resolution"])
+		v, err = call("extractUsage", ctx)
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"resolution":"4k","tokens":785700}`, jsonText(t, v))
+		submit, err := call("parseSubmitResponse", ctx, object{"body": object{"id": realID}})
+		require.NoError(t, err)
+		assert.Equal(t, object{"safety_identifier": "client-b", "final_resolution": "4k"}, submit["state"])
+		query := object{"state": submit["state"]}
+		result := object{"status": "succeeded", "resolution": "4k", "usage": object{"total_tokens": 781344}}
+		v, err = call("parseTaskResult", query, result)
+		require.NoError(t, err)
+		assert.Equal(t, "SUCCESS", v["status"])
+		v, err = call("extractUsageOnComplete", query, v, result)
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"tokens":781344}`, jsonText(t, v))
+		for _, actual := range []any{"1080p", nil} {
+			result["resolution"] = actual
+			v, err = call("parseTaskResult", query, result)
+			require.NoError(t, err)
+			assert.Equal(t, "FAILURE", v["status"])
+			v, err = call("extractUsageOnComplete", query, v, result)
+			require.NoError(t, err)
+			assert.Empty(t, v)
+		}
+		for _, invalid := range []object{
+			{"resolution": "480p"}, {"resolution": "720p"}, {"resolution": "4k", "draft": true},
+			{"resolution": "4k", "duration": 4}, {"resolution": "4k", "ratio": "16:9"},
+			{"resolution": "4k", "seed": 0}, {"resolution": "4k", "generate_audio": false},
+			{"resolution": "4k", "omni_reference_task_type": "auto"}, {"resolution": "4k", "tools": []any{}},
+		} {
+			invalid["content"] = body["content"]
+			_, err := call("extractUsage", contextFor(invalid))
+			require.Error(t, err, "%v", invalid)
+		}
 		ctx["upstreamModel"] = "doubao-seedance-2-5-270101"
+		_, err = call("buildSubmitRequest", ctx)
+		require.ErrorContains(t, err, "successful draft")
+		ctx["upstreamModel"] = alias
+		draftReceipt := ctx["originTasks"].([]any)[0].(object)["data"].(object)
+		draftReceipt["draft"] = false
+		_, err = call("buildSubmitRequest", ctx)
+		require.ErrorContains(t, err, "successful draft")
+		draftReceipt["draft"] = true
+		delete(draftReceipt, "model")
 		_, err = call("buildSubmitRequest", ctx)
 		require.ErrorContains(t, err, "successful draft")
 	})
