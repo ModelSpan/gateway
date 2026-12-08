@@ -17,9 +17,11 @@
 | [火山方舟原生接口](#火山方舟原生接口) | `POST /api/v3/contents/generations/tasks` | `cgt-…` | `succeeded` | `content.video_url` |
 | [ModelSpan 通用视频接口](#modelspan-通用视频接口) | `POST /v1/videos` | `task_…` | `completed` | `video_url` |
 
+通过素材 ID 引用私有图片时，请按所用协议注册素材：[火山方舟原生素材库](#火山方舟原生素材库) · [ModelSpan 参考图素材库](#modelspan-参考图素材库)。
+
 ## 鉴权与模型
 
-在[控制台的 API Key 页面](https://tk12.karsop.cn/keys)创建密钥。所有示例使用 Bearer 鉴权，创建请求使用 JSON。命令行示例使用 Bash、curl 和 jq。先在终端设置下列变量。
+在[控制台的 API Key 页面](https://tk12.karsop.cn/keys)创建密钥。视频接口使用 Bearer 鉴权，创建请求使用 JSON。命令行示例使用 Bash、curl 和 jq。先在终端设置下列变量。
 
 ```bash
 export MODELSPAN_ORIGIN="https://tk12.karsop.cn"
@@ -39,7 +41,7 @@ export REFERENCE_IMAGE_URL="https://cdn.translate.alibaba.com/r/wanx-demo-1.png"
 
 ## 火山方舟原生接口
 
-方舟 SDK 的 `base_url` 为 `https://tk12.karsop.cn/api/v3`，`api_key` 填 ModelSpan API Key。视频创建、查询和公网参考图可按本节接入。方舟原生私有素材库（`CreateAsset`、`asset-…`）暂未开放。
+方舟 SDK 的 `base_url` 为 `https://tk12.karsop.cn/api/v3`，`api_key` 填 ModelSpan API Key。创建视频时可直接传入公网参考图。要引用已注册的私有图片，见[火山方舟原生素材库](#火山方舟原生素材库)。
 
 ### 创建任务
 
@@ -329,11 +331,116 @@ curl --fail -sS "$MODELSPAN_ORIGIN/v1/videos/$VIDEO_ID/content" \
 
 核对任务号是否来自本接口，以及密钥所属账户。创建请求返回 400 时查看 `error.message` 并核对请求字段。任务返回 `failed` 时停止轮询，按[失败单对账说明](#失败任务如何核对扣费)确认实扣。提交连接超时且未收到任务号时，先核对使用日志，再决定是否重提。重复提交可能产生第二笔订单。
 
+## 火山方舟原生素材库
+
+素材管理使用 `POST https://tk12.karsop.cn/?Action={Action}&Version=2024-01-01`。创建、查询、列举、更新和删除均使用 POST，参数放在 JSON 请求体中，字段名区分大小写。可直接用 ModelSpan API Key 调用，也可使用[火山 OpenAPI SDK 签名](#使用火山-openapi-sdk)。
+
+### 创建素材组并注册图片
+
+在同一个 Bash 终端运行以下示例。沿用[鉴权与模型](#鉴权与模型)中的三个环境变量，将 `REFERENCE_IMAGE_URL` 设为服务可读取的公网 HTTPS 图片地址。带签名的图片地址须在入库期间保持有效。
+
+```bash
+set -o pipefail
+asset_action() {
+  curl --fail-with-body -sS --max-time 30 \
+    "$MODELSPAN_ORIGIN/?Action=$1&Version=2024-01-01" \
+    -H "Authorization: Bearer $MODELSPAN_API_KEY" \
+    -H 'Content-Type: application/json' --data "$2"
+}
+
+ARK_GROUP_ID=$(asset_action CreateAssetGroup '{"Name":"产品参考图","GroupType":"AIGC"}' \
+  | jq -er '.Result.Id // empty') &&
+ARK_ASSET_ID=$(asset_action CreateAsset "$(jq -n \
+  --arg group "$ARK_GROUP_ID" --arg url "$REFERENCE_IMAGE_URL" \
+  '{GroupId:$group, AssetType:"Image", URL:$url, Name:"产品正面"}')" \
+  | jq -er '.Result.Id // empty') &&
+export ARK_ASSET_ID && echo "$ARK_ASSET_ID"
+```
+
+两次创建成功均返回 HTTP 200。组号在 `Result.Id`（`group-…`），注册图片返回的 `Result.Id` 是素材号（`asset-…`）。图片入库是异步的。用 `GetAsset` 查到 `Active` 后即可引用。
+
+```bash
+asset_action GetAsset "$(jq -n --arg id "$ARK_ASSET_ID" '{Id:$id}')" \
+  | jq '.Result | {Id, GroupId, AssetType, Status, Error}'
+```
+
+| `Result.Status` | 处理方式 |
+| --- | --- |
+| `Processing` | 等待几秒后用同一个素材号再次查询。 |
+| `Active` | 图片已就绪，可在视频请求中使用 `asset://` 加完整素材号。 |
+| `Failed` | 读取 `Result.Error.Code` 和 `Result.Error.Message` 获取失败原因。 |
+
+HTTP 请求出错时，错误码和说明位于 `ResponseMetadata.Error.Code` 和 `ResponseMetadata.Error.Message`。排查时保留 `ResponseMetadata.RequestId`。[火山方舟 GetAsset 字段说明](https://docs.volcengine.com/docs/ark/get-asset-api?lang=zh)
+
+### 在视频任务中引用素材
+
+以下示例使用同一账户已就绪的图片，提交一笔 Seedance 2.0 标准版、480p、4 秒视频任务。把完整素材号拼成 `asset://asset-…`，填入 `content[].image_url.url`，并将 `role` 设为 `reference_image`。Seedance 2.0 Mini 请使用公网 HTTPS 图片地址。
+
+```bash
+ARK_ID=$(curl --fail-with-body -sS "$MODELSPAN_ORIGIN/api/v3/contents/generations/tasks" \
+  -H "Authorization: Bearer $MODELSPAN_API_KEY" -H 'Content-Type: application/json' \
+  -d "$(jq -n --arg id "$ARK_ASSET_ID" '{
+    model: "doubao-seedance-2-0-260128", resolution: "480p", duration: 4,
+    content: [
+      {type: "text", text: "保持产品外观，镜头缓慢推进。"},
+      {type: "image_url", role: "reference_image", image_url: {url: ("asset://" + $id)}}
+    ]
+  }')" | jq -er '.id // empty') && echo "$ARK_ID"
+```
+
+创建成功后，使用返回的 `cgt-…` 任务号[查询进度和火山原片地址](#查询任务与下载原片)。
+
+### 使用火山 OpenAPI SDK
+
+使用官方 Python 包 `volcengine-python-sdk`。签名服务名为 `ark`，区域为 `cn-beijing`，Host 为 `tk12.karsop.cn`。先用 ModelSpan API Key 调用 `POST /v1/seedance/assets/credentials` 取得签名用的 `AccessKeyId` 和 `SecretAccessKey`。下面的示例在服务端取得凭证，查询前文导出的 `ARK_ASSET_ID`。
+
+```python
+import json
+import os
+from urllib.request import Request, urlopen
+
+from volcenginesdkcore import ApiClient, Configuration
+from volcenginesdkcore.universal import UniversalApi, UniversalInfo
+
+request = Request(
+    "https://tk12.karsop.cn/v1/seedance/assets/credentials",
+    data=b"{}",
+    headers={"Authorization": "Bearer " + os.environ["MODELSPAN_API_KEY"],
+             "Content-Type": "application/json"},
+)
+with urlopen(request, timeout=30) as response:
+    pair = json.load(response)
+
+config = Configuration()
+config.host, config.scheme, config.region = "tk12.karsop.cn", "https", "cn-beijing"
+config.ak, config.sk = pair["AccessKeyId"], pair["SecretAccessKey"]
+api = UniversalApi(ApiClient(config))
+action = UniversalInfo(method="POST", service="ark", version="2024-01-01",
+                       action="GetAsset", content_type="application/json")
+asset = api.do_call(action, {"Id": os.environ["ARK_ASSET_ID"]}, _request_timeout=30)
+print(asset["Id"], asset["Status"])
+```
+
+### 素材管理操作
+
+| 操作 | 素材组 Action | 素材 Action |
+| --- | --- | --- |
+| 创建 | `CreateAssetGroup` | `CreateAsset` |
+| 按 ID 查询 | `GetAssetGroup` | `GetAsset` |
+| 列表 | `ListAssetGroups` | `ListAssets` |
+| 更新 | `UpdateAssetGroup` | `UpdateAsset` |
+| 删除 | `DeleteAssetGroup` | `DeleteAsset` |
+
+查询、更新、删除单项时传 `Id`。组可更新 `Name` 和 `Description`，素材可更新 `Name`。列表请求使用 `Filter` 对象，结果在 `Result.Items`。
+
+- 列出素材组：`{"Filter":{"GroupType":"AIGC"},"PageNumber":1,"PageSize":20}`。
+- 列出组内素材：`{"Filter":{"GroupIds":["group-…"]},"PageNumber":1,"PageSize":20}`，将 `group-…` 替换为实际组号。
+
+素材按账户和项目隔离。省略 `ProjectName` 时使用 `default`。如在创建时指定了项目，后续管理请求也须传入相同的 `ProjectName`。
+
 ## ModelSpan 参考图素材库
 
 单次使用的参考图可以直接传公网 HTTPS 地址。需要反复使用同一张图时，可将图片注册到 ModelSpan 素材组。注册成功后得到一个图片 ID。图片处理完成后，用 `data.uri` 引用它。
-
-方舟原生私有素材库（`CreateAsset`、`asset-…`）暂未开放。使用方舟 SDK 时，可以直接将公网图片地址传入 `content[].image_url.url`。
 
 ### 建组、注册和查询
 
