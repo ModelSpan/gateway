@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -466,13 +467,39 @@ func resolveDraft(db *gorm.DB, owner int, body map[string]json.RawMessage) error
 }
 
 func awaitOfficial(c *gin.Context, o *order) {
-	// The receipt can arrive on a later polling cycle, especially when a
-	// reference asset is being prepared. Keep the create call open and let
-	// an ordinary resubmission rejoin the reservation after a transport timeout.
+	awaitOfficialWithLookup(c, o, 5*time.Second, lookupOfficialID)
+}
+
+// Concurrent retries on one gateway share the lookup interval for this order.
+// The conditional binding in the ledger also protects retries across gateways.
+var officialLookupAfter sync.Map
+
+func claimOfficialLookup(taskID string, interval time.Duration) (bool, time.Time) {
+	for {
+		now := time.Now()
+		next := now.Add(interval)
+		if previous, loaded := officialLookupAfter.LoadOrStore(taskID, next); loaded {
+			if until := previous.(time.Time); until.After(now) {
+				return false, until
+			}
+			if !officialLookupAfter.CompareAndSwap(taskID, previous, next) {
+				continue
+			}
+		}
+		time.AfterFunc(time.Until(next), func() { officialLookupAfter.CompareAndDelete(taskID, next) })
+		return true, next
+	}
+}
+
+func awaitOfficialWithLookup(c *gin.Context, o *order, interval time.Duration, lookup func(context.Context, *model.Task) string) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Minute)
 	defer cancel()
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
+	probeTimer := time.NewTimer(interval)
+	defer probeTimer.Stop()
+	var nextProbe time.Time
+	var probeDue <-chan time.Time
 	db := model.DB.WithContext(ctx)
 	for {
 		if ctx.Err() != nil {
@@ -519,14 +546,35 @@ func awaitOfficial(c *gin.Context, o *order) {
 			reject(c, 502, "ServiceUnavailable", "The video task receipt is incomplete.")
 			return
 		}
+		if task != nil && !time.Now().Before(nextProbe) {
+			var claimed bool
+			claimed, nextProbe = claimOfficialLookup(o.TaskID, interval)
+			probeTimer.Reset(time.Until(nextProbe))
+			probeDue = probeTimer.C
+			if claimed {
+				// The shared worker alone updates task state, callbacks and billing.
+				if id := lookup(ctx, task); officialTaskID.MatchString(id) {
+					if err := bindOfficialID(db, o, id); err != nil {
+						if ctx.Err() != nil {
+							break
+						}
+						reject(c, 503, "ServiceUnavailable", "The video task is temporarily unavailable.")
+						return
+					}
+					continue
+				}
+			}
+		}
 		select {
 		case <-ctx.Done():
+			continue
 		case <-tick.C:
-			// A concurrent submit may save a terminal pre-submission error.
-			if err := db.Where("task_id = ?", o.TaskID).Take(o).Error; err != nil && ctx.Err() == nil {
-				reject(c, 503, "ServiceUnavailable", "The video task is temporarily unavailable.")
-				return
-			}
+		case <-probeDue:
+		}
+		// A concurrent caller or the background worker may have obtained the ID.
+		if err := db.Where("task_id = ? AND owner_id = ?", o.TaskID, o.OwnerID).Take(o).Error; err != nil && ctx.Err() == nil {
+			reject(c, 503, "ServiceUnavailable", "The video task is temporarily unavailable.")
+			return
 		}
 	}
 	c.Header("Retry-After", "3")

@@ -617,6 +617,26 @@ func TestArkAssetLifecycle(t *testing.T) {
 	}
 }
 
+func TestArkAssetProcessingError(t *testing.T) {
+	for _, tc := range []struct{ kind, code, raw, wantCode, want string }{
+		{"Video", "InvalidParameter.WidthTooLarge", "", "InvalidParameter.WidthTooLarge", "The media width exceeds the supported maximum."},
+		{"Image", "HeightTooSmall", "", "HeightTooSmall", "The image must be at least 300 pixels tall."},
+		{"Image", "InvalidParameter", "Unsupported media format.", "InvalidParameter", "Use a supported media format that matches AssetType."},
+		{"Audio", "InvalidParameter", "The media file is too large.", "InvalidParameter", "Reduce the file size and register the asset again."},
+		{"Image", "InvalidParameter", "Unsupported media format. provider diagnostics", "InvalidParameter", "Check the supplied media and its parameters."},
+		{"Image", "InputImageSensitiveContentDetected.PolicyViolation", "private details", "InputImageSensitiveContentDetected.PolicyViolation", "The asset was restricted during content review."},
+		{"Image", "PolicyViolation", "private details", "PolicyViolation", "The asset was restricted during content review."},
+		{"Image", "InvalidParameter.InternalError", "upstream-only code", "AssetProcessingFailed", "The asset could not be processed"},
+	} {
+		got := (&arkProcessingError{tc.code, tc.raw}).public(true, tc.kind)
+		assert.Equal(t, &arkProcessingError{tc.wantCode, tc.want}, got)
+	}
+	var absent *arkProcessingError
+	assert.Equal(t, &arkProcessingError{"AssetProcessingFailed", "The asset could not be processed"}, absent.public(true, "Image"))
+	assert.Nil(t, absent.public(false, "Image"))
+	assert.Equal(t, &arkProcessingError{}, (&arkProcessingError{}).public(false, "Image"))
+}
+
 func testArkAssetLifecycle(t *testing.T, mode string) {
 	// The two optional DSNs must refer to disposable, initially empty databases.
 	var driver gorm.Dialector = sqlite.Open(":memory:")
@@ -744,6 +764,7 @@ func testArkAssetLifecycle(t *testing.T, mode string) {
 	refuseProof := mode == "verified"
 	var seenList bool
 	previewURL := "https://corp.tokenstack.cc/preview/test"
+	assetStatus, assetErrorJSON := "Active", "null"
 	api := &http.Client{Transport: assetRoundTripper(func(req *http.Request) (*http.Response, error) {
 		writer := httptest.NewRecorder()
 		var in map[string]any
@@ -777,12 +798,12 @@ func testArkAssetLifecycle(t *testing.T, mode string) {
 			case "GetAssetGroup":
 				fmt.Fprintf(writer, `{"Result":{"Id":"%s","GroupType":"AIGC","ProjectName":"internalproject"}}`, groupID)
 			case "GetAsset":
-				fmt.Fprintf(writer, `{"Result":{"Id":"%s","GroupId":"%s","AssetType":"Image","Status":"Active","URL":%q,"Private":"secret"}}`, imageID, groupID, previewURL)
+				fmt.Fprintf(writer, `{"Result":{"Id":"%s","GroupId":"%s","AssetType":"Image","Status":%q,"URL":%q,"Private":"secret","Error":%s}}`, imageID, groupID, assetStatus, previewURL, assetErrorJSON)
 			default:
 				seenList = true
 				assert.Equal(t, []any{groupID}, in["Filter"].(map[string]any)["GroupIds"])
 				if action == "ListAssets" {
-					fmt.Fprintf(writer, `{"Result":{"Items":[{"Id":"%s","GroupId":"%s","AssetType":"Image","Status":"Active","URL":%q}],"TotalCount":1}}`, imageID, groupID, previewURL)
+					fmt.Fprintf(writer, `{"Result":{"Items":[{"Id":"%s","GroupId":"%s","AssetType":"Image","Status":%q,"URL":%q,"Error":%s}],"TotalCount":1}}`, imageID, groupID, assetStatus, previewURL, assetErrorJSON)
 				} else {
 					fmt.Fprintf(writer, `{"Result":{"Items":[{"Id":"%s","GroupType":"AIGC"}],"TotalCount":1}}`, groupID)
 				}
@@ -877,6 +898,7 @@ func testArkAssetLifecycle(t *testing.T, mode string) {
 	require.NoError(t, db.Model(&resource{}).Where("native_id = ?", imageID).Updates(map[string]any{"status": "processing", "upstream_uri": ""}).Error)
 	require.Equal(t, 200, serve(request(path("ListAssets"), `{"PageNumber":1,"PageSize":10,"Filter":{}}`, "")).Code)
 	assert.True(t, seenList)
+	var wantProcessingError *arkProcessingError
 	checkPreview := func(want string) {
 		t.Helper()
 		detail := serve(request(path("GetAsset"), lookup, ""))
@@ -884,6 +906,8 @@ func testArkAssetLifecycle(t *testing.T, mode string) {
 		var result struct{ Result arkItem }
 		require.NoError(t, json.Unmarshal(detail.Body.Bytes(), &result))
 		assert.Equal(t, want, result.Result.URL)
+		assert.Equal(t, assetStatus, result.Result.Status)
+		assert.Equal(t, wantProcessingError, result.Result.Error)
 		assert.NotContains(t, detail.Body.String(), "tokenstack")
 		list := serve(request(path("ListAssets"), `{"PageNumber":1,"PageSize":10,"Filter":{}}`, ""))
 		require.Equal(t, 200, list.Code, list.Body.String())
@@ -891,6 +915,8 @@ func testArkAssetLifecycle(t *testing.T, mode string) {
 		require.NoError(t, json.Unmarshal(list.Body.Bytes(), &page))
 		require.Len(t, page.Result.Items, 1)
 		assert.Equal(t, want, page.Result.Items[0].URL)
+		assert.Equal(t, assetStatus, page.Result.Items[0].Status)
+		assert.Equal(t, wantProcessingError, page.Result.Items[0].Error)
 		assert.NotContains(t, list.Body.String(), "tokenstack")
 	}
 	checkPreview(customerURL)
@@ -899,6 +925,19 @@ func testArkAssetLifecycle(t *testing.T, mode string) {
 	previewURL = "https://ark-asset.cn-beijing.volcengine.com/preview"
 	checkPreview(previewURL)
 	previewURL = ""
+	assetStatus = "Failed"
+	for _, tc := range []struct {
+		raw  string
+		want arkProcessingError
+	}{
+		{`{"Code":"InvalidParameter.WidthTooLarge","Message":"tokenstack private width diagnostic"}`, arkProcessingError{"InvalidParameter.WidthTooLarge", "The image width must not exceed 6000 pixels."}},
+		{`{"Code":"InvalidParameter.DownloadFailed","Message":"https://corp.tokenstack.cc/download?credential=secret"}`, arkProcessingError{"InvalidParameter.DownloadFailed", "The media could not be downloaded. Use a publicly accessible direct URL and register the asset again."}},
+		{`{"Code":"InvalidParameter.tokenstack.private","Message":"internal detail"}`, arkProcessingError{"AssetProcessingFailed", "The asset could not be processed"}},
+	} {
+		assetErrorJSON, wantProcessingError = tc.raw, &tc.want
+		checkPreview("")
+	}
+	assetStatus, assetErrorJSON, wantProcessingError = "Active", "null", nil
 	for _, source := range []string{"https://corp.tokenstack.cc/media/audio.mp3", "https://cdn.ruty.ai/preview.png"} {
 		require.NoError(t, db.Model(&resource{}).Where("native_id = ?", imageID).UpdateColumn("source_url", source).Error)
 		checkPreview("")

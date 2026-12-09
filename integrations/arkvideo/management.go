@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,6 +20,9 @@ import (
 )
 
 const taskRetention = 7 * 24 * time.Hour
+const providerOrigin = "https://corp.tokenstack.cc"
+
+var providerTaskID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,96}$`)
 
 type receiptState struct {
 	Status string `json:"status"`
@@ -237,37 +241,128 @@ func List(c *gin.Context) {
 	respond(c, 200, gin.H{"items": items, "total": total})
 }
 
-// Only send a queued cancellation to an endpoint that guarantees it will
-// refuse to remove a completed job. Its final receipt is required for billing.
-func cancelQueued(ctx context.Context, task *model.Task, id string) int {
+func taskProviderClient(task *model.Task) (*http.Client, string) {
 	ch, err := model.CacheGetChannel(task.ChannelId)
-	if err != nil || ch == nil || ch.GetSetting().TaskPluginKey != pluginKey || strings.TrimRight(ch.GetBaseURL(), "/") != "https://corp.tokenstack.cc" {
-		return http.StatusServiceUnavailable
+	if err != nil || ch == nil || ch.GetSetting().TaskPluginKey != pluginKey || strings.TrimRight(ch.GetBaseURL(), "/") != providerOrigin {
+		return nil, ""
 	}
 	key := task.PrivateData.Key
 	if key == "" && !ch.ChannelInfo.IsMultiKey {
 		key = ch.Key
 	}
 	if key == "" {
-		return http.StatusServiceUnavailable
+		return nil, ""
 	}
 	client, err := service.GetHttpClientWithProxySettings(ch.GetSetting().Proxy, ch.GetSetting())
+	if err != nil || client == nil {
+		return nil, ""
+	}
+	return client, key
+}
+
+func providerTaskRequest(ctx context.Context, client *http.Client, method, key, id string) (*http.Response, error) {
+	safe := *client
+	safe.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	safe.Timeout = 15 * time.Second
+	req, err := http.NewRequestWithContext(ctx, method, providerOrigin+"/api/v1/private/sd2/generations/tasks/"+url.PathEscape(id), nil)
 	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+key)
+	return safe.Do(req)
+}
+
+func lookupOfficialID(ctx context.Context, task *model.Task) string {
+	id := task.PrivateData.UpstreamTaskID
+	if id == "" || id == task.TaskID {
+		return ""
+	}
+	client, key := taskProviderClient(task)
+	if client == nil {
+		return ""
+	}
+	return readOfficialID(ctx, client, key, id)
+}
+
+func readOfficialID(ctx context.Context, client *http.Client, key, upstreamID string) string {
+	if !providerTaskID.MatchString(upstreamID) {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	res, err := providerTaskRequest(ctx, client, http.MethodGet, key, upstreamID)
+	if err != nil {
+		return ""
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return ""
+	}
+	const limit = 256 << 10
+	raw, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
+	var receipt struct {
+		ID       string `json:"id"`
+		Volc     string `json:"volc_task_id"`
+		Platform string `json:"platform_task_id"`
+		TaskID   string `json:"task_id"`
+		Status   string `json:"status"`
+		Error    any    `json:"error"`
+		Success  *bool  `json:"success"`
+	}
+	if err != nil || len(raw) > limit || common.Unmarshal(raw, &receipt) != nil ||
+		receipt.Success != nil && !*receipt.Success {
+		return ""
+	}
+	// The submit receipt can use either private handle. The detail response
+	// may contain both, alongside the official ID.
+	taskAliasMatches := strings.HasPrefix(upstreamID, "task_") && receipt.TaskID == upstreamID
+	if receipt.Platform != "" && receipt.Platform != upstreamID && !taskAliasMatches {
+		return ""
+	}
+	if strings.HasPrefix(upstreamID, "task_") && strings.HasPrefix(receipt.TaskID, "task_") &&
+		!taskAliasMatches && receipt.Platform != upstreamID && receipt.ID != upstreamID {
+		return ""
+	}
+	if receipt.ID != "" && !officialTaskID.MatchString(receipt.ID) &&
+		receipt.ID != upstreamID && !(taskAliasMatches && receipt.ID == receipt.Platform) {
+		return ""
+	}
+	if receipt.Error != nil {
+		// A failed job still has an official ID. A request-level error alone
+		// does not establish that the provider found this particular task.
+		_, taskError := receipt.Error.(map[string]any)
+		if receipt.Status != "failed" || !taskError ||
+			!(receipt.Platform == upstreamID || receipt.ID == upstreamID || taskAliasMatches) {
+			return ""
+		}
+	}
+	id := receipt.Volc
+	if id != "" && !officialTaskID.MatchString(id) {
+		return ""
+	}
+	for _, other := range []string{receipt.ID, receipt.TaskID} {
+		if officialTaskID.MatchString(other) {
+			if id != "" && other != id {
+				return ""
+			}
+			id = other
+		}
+	}
+	return id
+}
+
+// Only send a queued cancellation to an endpoint that guarantees it will
+// refuse to remove a completed job. Its final receipt is required for billing.
+func cancelQueued(ctx context.Context, task *model.Task, id string) int {
+	client, key := taskProviderClient(task)
+	if client == nil {
 		return http.StatusServiceUnavailable
 	}
 	return sendCancellation(ctx, client, key, id)
 }
 
 func sendCancellation(ctx context.Context, client *http.Client, key string, id string) int {
-	safe := *client
-	safe.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	safe.Timeout = 15 * time.Second
-	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, "https://corp.tokenstack.cc/api/v1/private/sd2/generations/tasks/"+url.PathEscape(id), nil)
-	if err != nil {
-		return http.StatusServiceUnavailable
-	}
-	req.Header.Set("Authorization", "Bearer "+key)
-	res, err := safe.Do(req)
+	res, err := providerTaskRequest(ctx, client, http.MethodDelete, key, id)
 	if err != nil {
 		return http.StatusServiceUnavailable
 	}

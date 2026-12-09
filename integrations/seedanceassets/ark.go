@@ -90,20 +90,20 @@ var arkActions = []string{"CreateAssetGroup", "GetAssetGroup", "ListAssetGroups"
 // Only these fields from the official API are public. The customer project
 // name is an alias, independent of the backing account's project name.
 type arkItem struct {
-	ID                string                          `json:"Id"`
-	GroupID           string                          `json:"GroupId,omitempty"`
-	GroupType         string                          `json:",omitempty"`
-	AssetType         string                          `json:",omitempty"`
-	Name              string                          `json:",omitempty"`
-	Description       string                          `json:",omitempty"`
-	Status            string                          `json:",omitempty"`
-	URL               string                          `json:",omitempty"`
-	ProjectName       string                          `json:",omitempty"`
-	CreateTime        string                          `json:",omitempty"`
-	UpdateTime        string                          `json:",omitempty"`
-	LastInferenceTime string                          `json:",omitempty"`
-	Moderation        *struct{ Strategy string }      `json:",omitempty"`
-	Error             *struct{ Code, Message string } `json:",omitempty"`
+	ID                string                     `json:"Id"`
+	GroupID           string                     `json:"GroupId,omitempty"`
+	GroupType         string                     `json:",omitempty"`
+	AssetType         string                     `json:",omitempty"`
+	Name              string                     `json:",omitempty"`
+	Description       string                     `json:",omitempty"`
+	Status            string                     `json:",omitempty"`
+	URL               string                     `json:",omitempty"`
+	ProjectName       string                     `json:",omitempty"`
+	CreateTime        string                     `json:",omitempty"`
+	UpdateTime        string                     `json:",omitempty"`
+	LastInferenceTime string                     `json:",omitempty"`
+	Moderation        *struct{ Strategy string } `json:",omitempty"`
+	Error             *arkProcessingError        `json:",omitempty"`
 }
 
 func namesAssetProvider(raw string) bool {
@@ -126,10 +126,7 @@ func (item *arkItem) public(project, sourceURL string) {
 	if item.Moderation != nil && item.Moderation.Strategy != "Default" {
 		item.Moderation = nil
 	}
-	if item.Error != nil && (item.Error.Code != "" || item.Error.Message != "") {
-		item.Error.Code = "AssetProcessingFailed"
-		item.Error.Message = "The asset could not be processed"
-	}
+	item.Error = item.Error.public(item.Status == "Failed" && strings.HasPrefix(item.ID, "asset-"), item.AssetType)
 }
 
 // Before the source URL was stored, only the original CreateAsset payload

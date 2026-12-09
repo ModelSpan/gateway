@@ -119,21 +119,28 @@ func syncOrder(db *gorm.DB, o *order) (*model.Task, error) {
 	if id == "" {
 		return &task, nil
 	}
-	res := db.Model(o).Where("official_id IS NULL").Update("official_id", id)
+	return &task, bindOfficialID(db, o, id)
+}
+
+func bindOfficialID(db *gorm.DB, o *order, id string) error {
+	if !officialTaskID.MatchString(id) {
+		return errors.New("invalid official task identifier")
+	}
+	res := db.Model(&order{}).Where("task_id = ? AND owner_id = ? AND official_id IS NULL", o.TaskID, o.OwnerID).Update("official_id", id)
 	if res.Error != nil {
-		return nil, res.Error
+		return res.Error
 	}
 	if res.RowsAffected == 0 {
 		var saved order
 		if err := db.Where("task_id = ? AND owner_id = ?", o.TaskID, o.OwnerID).Take(&saved).Error; err != nil {
-			return nil, err
+			return err
 		}
 		if saved.OfficialID == nil || *saved.OfficialID != id {
-			return nil, errors.New("conflicting official task identifier")
+			return errors.New("conflicting official task identifier")
 		}
 	}
 	o.OfficialID = &id
-	return &task, nil
+	return nil
 }
 
 var versionedModel = regexp.MustCompile(`^doubao-(seedance-[a-z0-9-]+)-[0-9]{6}$`)

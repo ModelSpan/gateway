@@ -92,6 +92,29 @@ func TestArkReservationDatabases(t *testing.T) {
 			require.NoError(t, err)
 			assert.False(t, fresh)
 			assert.Equal(t, pending.TaskID, again.TaskID)
+
+			// Concurrent lookups and the regular worker can see the same
+			// receipt. Only that owner/order may bind the confirmed ID.
+			official := "cgt-20261209113000-" + key[:8]
+			assert.Error(t, bindOfficialID(db, &pending, "provider-private"))
+			var bindErrors [2]error
+			for i := range bindErrors {
+				wg.Go(func() {
+					copyOfOrder := pending
+					bindErrors[i] = bindOfficialID(db, &copyOfOrder, official)
+				})
+			}
+			wg.Wait()
+			for _, err := range bindErrors {
+				require.NoError(t, err)
+			}
+			assert.Error(t, bindOfficialID(db, &pending, official+"other"))
+			assert.Error(t, bindOfficialID(db, &other, official))
+			local, err := LocalTaskID(db, pending.OwnerID, official)
+			require.NoError(t, err)
+			assert.Equal(t, pending.TaskID, local)
+			_, err = LocalTaskID(db, other.OwnerID, official)
+			assert.ErrorIs(t, err, gorm.ErrRecordNotFound)
 		})
 	}
 }
