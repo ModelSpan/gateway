@@ -4,15 +4,15 @@ const arkTaskPath = "/api/v3/contents/generations/tasks";
 const checkedImages = "X-Modelspan-Metered-Images";
 const pixels20Low = { "480p": 864 * 496, "720p": 1280 * 720 };
 const pixels25Low = { ...pixels20Low, "480p": 854 * 480 };
-const series20 = { series: "2.0", maxSeconds: 15, defaultSeconds: 4, maxImages: 9, maxAudio: 3 };
+const series20 = { series: "2.0", maxSeconds: 15, defaultSeconds: 4, maxImages: 9, maxAudio: 3, maxVideos: 3 };
 const series25 = { series: "2.5", maxSeconds: 30, defaultSeconds: 5 };
 const models = {
   "seedance-2-0": { ...series20, pixels: { ...pixels20Low, "1080p": 1920 * 1080 } },
   "seedance-2-0-fast": { ...series20, pixels: pixels20Low },
   "seedance-2-0-mini": { ...series20, pixels: pixels20Low },
-  "seedance-2-5": { ...series25, maxImages: 30, maxAudio: 10, supportsDraft: true,
+  "seedance-2-5": { ...series25, maxImages: 30, maxAudio: 10, maxVideos: 10, supportsDraft: true,
     pixels: { ...pixels25Low, "1080p": 1920 * 1080, "4k": 3840 * 2160 } },
-  "seedance-2-5-flash": { ...series25, maxImages: 10, maxAudio: 5, pixels: pixels25Low },
+  "seedance-2-5-flash": { ...series25, maxImages: 10, maxAudio: 5, maxVideos: 5, pixels: pixels25Low },
 };
 // The pricing editor looks up exact public IDs. Channel mappings separately
 // choose which model name is sent with a generation request.
@@ -28,12 +28,14 @@ const arkFields = ["model", "content", "duration", "resolution", ...arkOptions];
 const ratios = ["adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"];
 const cgtID = /^cgt-[0-9]{14}-[A-Za-z0-9]+$/;
 
-const example720p = { label: "720p · 5s", facts: { tokens: 108900, resolution: "720p" } };
+const example720p = { label: "720p · 5s", facts: { tokens: 108900, resolution: "720p", video_input: false } };
+const exampleReference = { label: "720p · reference video", facts: { tokens: 173700, resolution: "720p", video_input: true } };
 
 function usageSchema(pixels) {
   return {
     tokens: { type: "number", unit: "token", description: { en: "Video generation token price", zh: "视频生成 token 单价" } },
     resolution: { enum: Object.keys(pixels), description: { en: "Output resolution", zh: "输出分辨率" } },
+    video_input: { type: "boolean", description: { en: "Includes a reference video", zh: "含参考视频输入" } },
   };
 }
 
@@ -41,29 +43,36 @@ export const meta = {
   apiVersion: 1,
   key: "seedance-metered",
   name: "Seedance Video",
-  version: "1.5.1",
+  version: "1.6.0",
   description: {
-    en: "Seedance text and reference-image video with token billing",
-    zh: "支持文生视频、参考图和按 token 计费的 Seedance 视频生成",
+    en: "Seedance video generation with image, video and audio references and token billing",
+    zh: "支持图像、视频和音频参考，按 token 计费的 Seedance 视频生成",
   },
   author: { name: "ModelSpan" },
   baseUrl: "https://corp.tokenstack.cc",
+  channelConfig: {
+    type: "object",
+    properties: {
+      videoAssetModels: { type: "object", title: { en: "Registered assets for video reference by model", zh: "按模型启用视频参考任务的素材库" },
+        additionalProperties: { type: "boolean", title: { en: "Allow registered assets", zh: "允许引用素材库" } } },
+    },
+  },
   models: [...Object.keys(models), ...officialVariantIDs],
   fetchMode: "per_task",
   protocols: ["openai_video"],
   usageSchema: usageSchema(models["seedance-2-5"].pixels),
-  usageExamples: [example720p, { label: "4K · 4s", facts: { tokens: 785700, resolution: "4k" } }],
+  usageExamples: [example720p, exampleReference, { label: "4K · 4s", facts: { tokens: 785700, resolution: "4k", video_input: false } }],
   usageProfiles: [
-    { models: ["seedance-2-0"], schema: usageSchema(models["seedance-2-0"].pixels), examples: [example720p] },
+    { models: ["seedance-2-0"], schema: usageSchema(models["seedance-2-0"].pixels), examples: [example720p, exampleReference] },
     { models: ["seedance-2-0-fast", "seedance-2-0-mini", "seedance-2-5-flash", ...officialVariantIDs],
-      schema: usageSchema(pixels20Low), examples: [example720p] },
+      schema: usageSchema(pixels20Low), examples: [example720p, exampleReference] },
   ],
 };
 
-function modelSpec(model) {
-  if (Object.prototype.hasOwnProperty.call(models, model)) return models[model];
+function modelFamily(model) {
+  if (Object.prototype.hasOwnProperty.call(models, model)) return model;
   const match = /^doubao-(seedance-2-[05](?:-fast|-mini|-flash)?)-[0-9]{6}$/.exec(model);
-  return match ? models[match[1]] : undefined;
+  if (match && Object.prototype.hasOwnProperty.call(models, match[1])) return match[1];
 }
 
 function taskEndpoint(ctx) {
@@ -75,9 +84,9 @@ function mappedModel(ctx) {
   const upstream = ctx.upstreamModel || ctx.model;
   // Versioned names identify capabilities. An opaque deployment ID inherits
   // them from the public model. The channel controls the exact outgoing ID.
-  const spec = modelSpec(upstream) || (!/^(?:doubao-)?seedance-/i.test(upstream) && modelSpec(ctx.model));
-  if (!spec) throw new Error("Unsupported video model");
-  return { spec, upstream };
+  const family = modelFamily(upstream) || (!/^(?:doubao-)?seedance-/i.test(upstream) && modelFamily(ctx.model));
+  if (!family) throw new Error("Unsupported video model");
+  return { spec: models[family], upstream, family };
 }
 
 function onlyFields(object, fields) {
@@ -112,7 +121,7 @@ function legacyContent(request, spec) {
 }
 
 function inspectContent(content, spec) {
-  if (!Array.isArray(content) || content.length === 0 || content.length > spec.maxImages + 12) {
+  if (!Array.isArray(content) || content.length === 0 || content.length > spec.maxImages + spec.maxAudio + spec.maxVideos + 1) {
     throw new Error("Provide a non-empty, supported content array");
   }
   const media = [];
@@ -120,6 +129,7 @@ function inspectContent(content, spec) {
   let textCount = 0;
   let imageCount = 0;
   let audioCount = 0;
+  let videoCount = 0;
   let draftID;
   for (const part of content) {
     switch (part?.type) {
@@ -136,6 +146,7 @@ function inspectContent(content, spec) {
         }
         draftID = part.draft_task.id;
         break;
+      case "video_url":
       case "audio_url":
       case "image_url": {
         const type = part.type;
@@ -144,25 +155,23 @@ function inspectContent(content, spec) {
           throw new Error("Use an HTTPS URL or a registered asset for each reference");
         }
         const isImage = type === "image_url";
-        const allowed = isImage ? ["first_frame", "last_frame", "reference_image"] : ["reference_audio"];
+        const allowed = isImage ? ["first_frame", "last_frame", "reference_image"]
+          : [type === "video_url" ? "reference_video" : "reference_audio"];
         if ((!isImage || part.role !== undefined) && !allowed.includes(part.role)) throw new Error("Unsupported reference role");
         roles.push(part.role || "first_frame");
         media.push(part[type].url);
         if (isImage) imageCount++;
+        else if (type === "video_url") videoCount++;
         else audioCount++;
         break;
       }
-      case "video_url":
-        // Video input has a distinct token tariff. Only enable it with verified
-        // rates and input-aware reservation on this channel.
-        throw new Error("Reference video input is not enabled for this model");
       default:
         throw new Error("Unsupported video content type");
     }
   }
   const is25 = spec.series === "2.5";
-  if (imageCount > spec.maxImages || audioCount > spec.maxAudio) throw new Error("Too many reference media items");
-  if (!is25 && audioCount && !imageCount) throw new Error("Include a reference image with audio on this model");
+  if (imageCount > spec.maxImages || audioCount > spec.maxAudio || videoCount > spec.maxVideos) throw new Error("Too many reference media items");
+  if (!is25 && audioCount && !imageCount && !videoCount) throw new Error("Include a reference image or video with audio on this model");
   const frames = roles.filter((role) => role === "first_frame" || role === "last_frame");
   if (frames.length && (frames.length !== media.length || new Set(frames).size !== frames.length ||
       !frames.includes("first_frame"))) {
@@ -170,18 +179,21 @@ function inspectContent(content, spec) {
   }
   if (is25) {
     const assets = media.filter((url) => url.startsWith("asset://"));
-    if (new Set(assets).size !== assets.length) throw new Error("Use each registered image at most once per video");
+    if (new Set(assets).size !== assets.length) throw new Error("Use each registered asset at most once per video");
   }
-  return { media, draftID, hasFrames: frames.length > 0 };
+  return { media, draftID, videoInput: videoCount > 0, hasFrames: frames.length > 0 };
 }
 
-function normalizeRequest(request, spec) {
+function normalizeRequest(request, spec, allowVideoAssets = true) {
   const ark = request?.content !== undefined;
   if (!onlyFields(request, ark ? arkFields : requestFields)) {
     throw new Error("Unsupported video parameter; use the Ark endpoint for callback_url");
   }
   const content = ark ? request.content : legacyContent(request, spec);
-  const { media, draftID, hasFrames } = inspectContent(content, spec);
+  const { media, draftID, hasFrames, videoInput } = inspectContent(content, spec);
+  if (videoInput && !allowVideoAssets && media.some((url) => url.startsWith("asset://"))) {
+    throw new Error("Use public HTTPS media URLs for reference-video tasks on this model");
+  }
   for (const name of ["generate_audio", "watermark", "draft", "return_last_frame"]) {
     if (request[name] !== undefined && typeof request[name] !== "boolean") throw new Error(name + " must be a boolean");
   }
@@ -209,7 +221,11 @@ function normalizeRequest(request, spec) {
       throw new Error("Unsupported omni_reference_task_type for this model");
     }
     if (["edit", "extend"].includes(request.omni_reference_task_type)) {
-      throw new Error("Video editing and extension require a reference video");
+      if (!videoInput) throw new Error("Video editing and extension require a reference video");
+      if (request.ratio !== "adaptive") throw new Error("Use adaptive ratio for video editing and extension");
+      if (request.omni_reference_task_type === "edit" && request.duration !== -1) {
+        throw new Error("Use duration -1 for video editing");
+      }
     }
   }
   if (request.service_tier !== undefined && !["default", "flex"].includes(request.service_tier)) {
@@ -248,17 +264,18 @@ function normalizeRequest(request, spec) {
       (request.duration !== undefined && duration !== request.duration)) {
     throw new Error("Video duration must be a consistent integer from 4 to " + spec.maxSeconds + " seconds");
   }
-  return { content, media, draftID, duration, resolution };
+  return { content, media, draftID, duration, resolution, videoInput };
 }
 
 export function buildSubmitRequest(ctx) {
-  const { spec, upstream } = mappedModel(ctx);
+  const { spec, upstream, family } = mappedModel(ctx);
   const request = ctx.requestBody;
-  const { content, media, draftID, duration, resolution } = normalizeRequest(request, spec);
+  const { content, media, draftID, duration, resolution, videoInput } = normalizeRequest(request, spec, ctx.config?.videoAssetModels?.[family] === true);
   if (media.length) {
-    const marker = utils.sha256(utils.sha256(ctx.apiKey) + "\n" + media.join("\n"));
+    const separator = videoInput ? "\nreference_video\n" : "\n";
+    const marker = utils.sha256(utils.sha256(ctx.apiKey) + separator + media.join("\n"));
     if (!ctx.requestHeaders?.[checkedImages]?.split(",").includes(marker)) {
-      throw new Error("The reference images were not verified for this channel");
+      throw new Error("The reference media were not verified for this channel");
     }
   }
   const body = { model: upstream, content, resolution };
@@ -269,8 +286,8 @@ export function buildSubmitRequest(ctx) {
     // deployment ID. Keep explicit official versions distinct across remaps.
     const expected = /^doubao-seedance-/.test(upstream) ? upstream : ctx.model;
     const sameModel = receipt === upstream || receipt === expected ||
-      (!/^doubao-seedance-/.test(expected) && modelSpec(receipt) === spec);
-    const isDraft = origin?.data?.draft ?? (origin?.action === "draft");
+      (!/^doubao-seedance-/.test(expected) && modelFamily(receipt) === family);
+    const isDraft = origin?.data?.draft ?? (origin?.action === "draft" || origin?.action === "draft_with_video");
     if (!origin || origin.status !== "SUCCESS" || isDraft !== true ||
         !sameModel ||
         typeof origin.upstreamTaskId !== "string" || !/^[A-Za-z0-9_-]{1,96}$/.test(origin.upstreamTaskId)) {
@@ -297,18 +314,21 @@ export function extractUsage(ctx) {
   if (ctx.usagePurpose === "billing_ratios") {
     throw new Error("This video channel requires token expression pricing");
   }
-  const { spec } = mappedModel(ctx);
-  const { duration, resolution, draftID } = normalizeRequest(ctx.requestBody, spec);
+  const { spec, family } = mappedModel(ctx);
+  const request = normalizeRequest(ctx.requestBody, spec, ctx.config?.videoAssetModels?.[family] === true);
+  const { duration, resolution, draftID } = request;
+  let videoInput = request.videoInput;
   let seconds = duration === -1 ? spec.maxSeconds : duration;
   if (draftID) {
     // A final inherits the completed draft's length. Fall back to the model
     // ceiling when an older snapshot doesn't contain a trustworthy duration.
     const origin = ctx.originTasks?.find((task) => task.taskId === draftID && task.status === "SUCCESS" &&
-      (task.data?.draft === true || task.action === "draft"));
+      (task.data?.draft === true || task.action === "draft" || task.action === "draft_with_video"));
+    videoInput = origin?.action === "draft_with_video";
     const inherited = origin?.data?.duration;
     seconds = Number.isInteger(inherited) && inherited >= 4 && inherited <= spec.maxSeconds ? inherited : spec.maxSeconds;
   }
-  return { tokens: Math.ceil(spec.pixels[resolution] * (24 * seconds + 1) / 1024), resolution };
+  return { tokens: Math.ceil(spec.pixels[resolution] * (24 * seconds + 1) / 1024), resolution, video_input: videoInput };
 }
 
 export function parseSubmitResponse(ctx, response) {
@@ -376,7 +396,9 @@ export const protocols = {
       }
       const body = ctx.body.value;
       const request = normalizeRequest(body, mappedModel(ctx).spec);
-      const action = request.draftID ? "draft_final" : body.draft ? "draft" : request.media.length ? "reference" : "text_to_video";
+      let action = request.media.length ? "reference" : "text_to_video";
+      if (body.draft) action = request.videoInput ? "draft_with_video" : "draft";
+      if (request.draftID) action = "draft_final";
       const intent = { kind: "submit", model: ctx.model, action, requestBody: body };
       if (request.draftID) intent.originTaskIds = [request.draftID];
       return intent;

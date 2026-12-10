@@ -17,6 +17,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/integrations/arkvideo"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pluginkit"
@@ -476,13 +477,15 @@ func TestTwoAssetChannels(t *testing.T) {
 		c.Next()
 	})
 	lib.routes(engine.Group(assetPrefix))
-	engine.POST("/v1/videos", lib.prepareVideo, func(c *gin.Context) {
+	inspectReferences := func(c *gin.Context) {
 		var body map[string]any
 		require.NoError(t, common.UnmarshalBodyReusable(c, &body))
 		pin, _, _ := service.GetChannelConstraints(c).ResolvedPin()
 		c.JSON(http.StatusOK, gin.H{"channel": pin.ChannelId, "body": body,
 			"legacy_marker": c.GetHeader(checkedImagesHeader), "new_marker": c.GetHeader(checkedStackImages)})
-	})
+	}
+	engine.POST("/v1/videos", lib.prepareVideo, inspectReferences)
+	engine.POST(arkvideo.Path, lib.prepareVideo, inspectReferences)
 	request := func(method, path string, body any, key string, status int) *httptest.ResponseRecorder {
 		t.Helper()
 		data, err := common.Marshal(body)
@@ -532,6 +535,58 @@ func TestTwoAssetChannels(t *testing.T) {
 	require.NotNil(t, newAsset.URI)
 	assert.Equal(t, assetScheme+newAsset.ID, *newAsset.URI)
 	assert.Equal(t, 1, imagePosts)
+	t.Setenv("MODELSPAN_ARK_ASSET_MODE", "relay")
+	t.Setenv("MODELSPAN_ARK_ASSET_CHANNEL", "15")
+	t.Setenv("MODELSPAN_TOKENSTACK_ASSET_CHANNEL", "15")
+	videoID := "asset-20261210000100-f001"
+	videoURI := assetScheme + videoID
+	clip := resource{ID: common.GetUUID(), OwnerID: 1, Kind: "ark_video", ChannelID: stack.id, Provider: stack.provider,
+		AccountHash: stack.accountHash, ArkAccount: configuredARK().account(), NativeID: &videoID, UpstreamID: videoID,
+		UpstreamURI: videoURI, Status: "active", RequestKey: digest(videoID)}
+	require.NoError(t, db.Create(&clip).Error)
+	videoPart := func(kind, url string) gin.H {
+		return gin.H{"type": kind + "_url", kind + "_url": gin.H{"url": url}, "role": "reference_" + kind}
+	}
+	videoBody := func(parts ...gin.H) gin.H { return gin.H{"model": "seedance-2-5", "content": parts} }
+	const publicVideo = "https://example.com/reference.mp4"
+	const publicAudio = "https://example.com/reference.mp3"
+	source, err := os.ReadFile("../tokenstack/plugin.js")
+	require.NoError(t, err)
+	plugin, err := pluginkit.CompilePlugin(string(source), pluginkit.Options{})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		parts []gin.H
+		urls  []string
+	}{
+		{[]gin.H{videoPart("video", publicVideo)}, []string{publicVideo}},
+		{[]gin.H{videoPart("audio", publicAudio), videoPart("video", videoURI), videoPart("image", *newAsset.URI)}, []string{publicAudio, videoURI, assetScheme + stackImage}},
+	} {
+		reply := request(http.MethodPost, arkvideo.Path, videoBody(tc.parts...), "", http.StatusOK)
+		var routed struct {
+			Channel int
+			Body    map[string]any
+			Marker  string `json:"new_marker"`
+			Legacy  string `json:"legacy_marker"`
+		}
+		require.NoError(t, common.Unmarshal(reply.Body.Bytes(), &routed))
+		assert.Equal(t, stack.id, routed.Channel)
+		assert.Equal(t, digest(stack.accountHash+"\nreference_video\n"+strings.Join(tc.urls, "\n")), routed.Marker)
+		assert.Empty(t, routed.Legacy)
+		driver := map[string]any{"model": "seedance-2-5", "upstreamModel": "doubao-seedance-2-5-260628", "baseUrl": "https://corp.tokenstack.cc", "apiKey": "stack-credential",
+			"requestBody": routed.Body, "requestHeaders": map[string]string{checkedStackImages: routed.Marker}, "config": map[string]any{"videoAssetModels": map[string]bool{"seedance-2-5": true}}}
+		var submission struct{ Body map[string]any }
+		require.NoError(t, plugin.Engine.CallJSONInto(t.Context(), &submission, "buildSubmitRequest", driver))
+		assert.Equal(t, routed.Body["content"], submission.Body["content"])
+		driver["requestHeaders"] = map[string]string{checkedStackImages: digest(stack.accountHash + "\n" + strings.Join(tc.urls, "\n"))}
+		require.ErrorContains(t, plugin.Engine.CallJSONInto(t.Context(), &submission, "buildSubmitRequest", driver), "not verified")
+	}
+	request(http.MethodPost, "/v1/videos", videoBody(videoPart("video", publicVideo)), "", http.StatusBadRequest)
+	request(http.MethodPost, arkvideo.Path, videoBody(videoPart("video", *newAsset.URI)), "", http.StatusNotFound)
+	request(http.MethodPost, arkvideo.Path, videoBody(videoPart("video", publicVideo), videoPart("image", *oldAsset.URI)), "", http.StatusBadRequest)
+	require.NoError(t, db.Model(&clip).Update("owner_id", 2).Error)
+	request(http.MethodPost, arkvideo.Path, videoBody(videoPart("video", videoURI)), "", http.StatusNotFound)
+	require.NoError(t, db.Model(&clip).Updates(map[string]any{"owner_id": 1, "status": "processing"}).Error)
+	request(http.MethodPost, arkvideo.Path, videoBody(videoPart("video", videoURI)), "", http.StatusConflict)
 	flashRequest := gin.H{"model": "doubao-seedance-2-5-flash-261115", "prompt": "An owl in flight", "image_urls": []string{*newAsset.URI}}
 	verified := request(http.MethodPost, "/v1/videos", flashRequest, "", http.StatusOK)
 	assert.Contains(t, verified.Body.String(), "asset://"+stackImage)
@@ -564,10 +619,6 @@ func TestTwoAssetChannels(t *testing.T) {
 	assert.Contains(t, publicOnly.Body.String(), `"channel":0`)
 	assert.NotContains(t, publicOnly.Body.String(), "client-injected")
 
-	source, err := os.ReadFile("../tokenstack/plugin.js")
-	require.NoError(t, err)
-	plugin, err := pluginkit.CompilePlugin(string(source), pluginkit.Options{})
-	require.NoError(t, err)
 	var preflight struct {
 		Body   map[string]any
 		Marker string `json:"new_marker"`
@@ -594,7 +645,7 @@ func TestTwoAssetChannels(t *testing.T) {
 	require.ErrorContains(t, plugin.Engine.CallJSONInto(ctx, &submission, "buildSubmitRequest", driverCtx), "not verified")
 	var usage map[string]any
 	require.NoError(t, plugin.Engine.CallJSONInto(ctx, &usage, "extractUsage", driverCtx))
-	assert.Equal(t, map[string]any{"tokens": 108900.0, "resolution": "720p"}, usage)
+	assert.Equal(t, map[string]any{"tokens": 108900.0, "resolution": "720p", "video_input": false}, usage)
 	var remote map[string]any
 	require.NoError(t, common.UnmarshalJsonStr(`{"status":"succeeded","volc_task_id":"cgt-private","usage":{"total_tokens":108000},"content":{"video_url":"https://ark-acg-cn-beijing.tos-cn-beijing.volces.com/path.mp4?signature=private"}}`, &remote))
 	require.NoError(t, plugin.Engine.CallJSONInto(ctx, &usage, "extractUsageOnComplete", nil, nil, remote))

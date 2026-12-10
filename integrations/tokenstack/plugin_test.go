@@ -1,7 +1,10 @@
 package tokenstack_test
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -86,7 +89,7 @@ func TestSeedanceProtocol(t *testing.T) {
 			assert.Equal(t, tc.sent, v["body"].(object)["model"])
 			facts, err := call("extractUsage", ctx)
 			require.NoError(t, err)
-			assert.JSONEq(t, `{"tokens":785700,"resolution":"4k"}`, jsonText(t, facts))
+			assert.JSONEq(t, `{"tokens":785700,"resolution":"4k","video_input":false}`, jsonText(t, facts))
 		}
 		ctx := contextFor(object{"content": text, "resolution": "4k", "duration": 4})
 		ctx["upstreamModel"] = "doubao-seedance-2-0-270101"
@@ -126,7 +129,7 @@ func TestSeedanceProtocol(t *testing.T) {
 			assert.Equal(t, official, v["body"].(object)["model"])
 			v, err = call("extractUsage", ctx)
 			require.NoError(t, err)
-			expected := object{"tokens": (tc.pixels480*97 + 1023) / 1024, "resolution": "480p"}
+			expected := object{"tokens": (tc.pixels480*97 + 1023) / 1024, "resolution": "480p", "video_input": false}
 			assert.JSONEq(t, jsonText(t, expected), jsonText(t, v))
 
 			ctx["model"], ctx["upstreamModel"] = official, "deployment-video"
@@ -147,7 +150,7 @@ func TestSeedanceProtocol(t *testing.T) {
 			ctx["requestBody"] = object{"content": text, "duration": -1}
 			v, err = call("extractUsage", ctx)
 			require.NoError(t, err)
-			expected = object{"tokens": 900 * (24*tc.maxSeconds + 1), "resolution": "720p"}
+			expected = object{"tokens": 900 * (24*tc.maxSeconds + 1), "resolution": "720p", "video_input": false}
 			assert.JSONEq(t, jsonText(t, expected), jsonText(t, v))
 
 			image := object{"type": "image_url", "role": "reference_image", "image_url": object{"url": "https://example.org/image"}}
@@ -191,7 +194,7 @@ func TestSeedanceProtocol(t *testing.T) {
 		}
 		v, err = call("extractUsage", ctx)
 		require.NoError(t, err)
-		assert.JSONEq(t, `{"resolution":"4k","tokens":785700}`, jsonText(t, v))
+		assert.JSONEq(t, `{"resolution":"4k","tokens":785700,"video_input":false}`, jsonText(t, v))
 		v, err = call("parseSubmitResponse", ctx, object{"body": object{"id": "provider-job"}})
 		require.NoError(t, err)
 		assert.Equal(t, object{"safety_identifier": "client-a"}, v["state"])
@@ -229,11 +232,11 @@ func TestSeedanceProtocol(t *testing.T) {
 			jsonText(t, v["body"]))
 		v, err = call("extractUsage", ctx)
 		require.NoError(t, err)
-		assert.JSONEq(t, `{"resolution":"1080p","tokens":1460025}`, jsonText(t, v))
+		assert.JSONEq(t, `{"resolution":"1080p","tokens":1460025,"video_input":false}`, jsonText(t, v))
 		ctx["originTasks"].([]any)[0].(object)["data"].(object)["duration"] = 4
 		v, err = call("extractUsage", ctx)
 		require.NoError(t, err)
-		assert.JSONEq(t, `{"resolution":"1080p","tokens":196425}`, jsonText(t, v))
+		assert.JSONEq(t, `{"resolution":"1080p","tokens":196425,"video_input":false}`, jsonText(t, v))
 
 		delete(body, "resolution")
 		v, err = call("buildSubmitRequest", ctx)
@@ -254,7 +257,7 @@ func TestSeedanceProtocol(t *testing.T) {
 		assert.Equal(t, "4k", v["body"].(object)["resolution"])
 		v, err = call("extractUsage", ctx)
 		require.NoError(t, err)
-		assert.JSONEq(t, `{"resolution":"4k","tokens":785700}`, jsonText(t, v))
+		assert.JSONEq(t, `{"resolution":"4k","tokens":785700,"video_input":false}`, jsonText(t, v))
 		submit, err := call("parseSubmitResponse", ctx, object{"body": object{"id": realID}})
 		require.NoError(t, err)
 		assert.Equal(t, object{"safety_identifier": "client-b", "final_resolution": "4k"}, submit["state"])
@@ -323,7 +326,107 @@ func TestSeedanceProtocol(t *testing.T) {
 		require.ErrorContains(t, err, "not verified")
 		ctx = contextFor(object{"content": []any{object{"type": "video_url", "video_url": object{"url": "https://example.org/video.mp4"}}}})
 		_, err = call("extractUsage", ctx)
-		require.ErrorContains(t, err, "video input is not enabled")
+		require.ErrorContains(t, err, "Unsupported reference role")
+	})
+	t.Run("all five models support native public videos and per-channel asset permissions", func(t *testing.T) {
+		public, asset := "https://media.example/clip.mp4", "asset://asset-client-video"
+		part := func(uri string) object {
+			return object{"type": "video_url", "role": "reference_video", "video_url": object{"url": uri}}
+		}
+		sign := func(separator string, urls ...string) string {
+			material := fmt.Sprintf("%x", sha256.Sum256([]byte("example"))) + separator + strings.Join(urls, "\n")
+			return fmt.Sprintf("%x", sha256.Sum256([]byte(material)))
+		}
+		for _, tc := range []struct {
+			family, version string
+			limit           int
+		}{
+			{"seedance-2-0", "260128", 3}, {"seedance-2-0-fast", "260128", 3},
+			{"seedance-2-0-mini", "260615", 3}, {"seedance-2-5", "260628", 10},
+			{"seedance-2-5-flash", "261115", 5},
+		} {
+			t.Run(tc.family, func(t *testing.T) {
+				videos := []any{part(public)}
+				body := object{"content": videos, "resolution": "720p", "duration": 4}
+				ctx := contextFor(body)
+				ctx["model"], ctx["upstreamModel"] = "doubao-"+tc.family+"-"+tc.version, tc.family
+				facts, err := call("extractUsage", ctx)
+				require.NoError(t, err)
+				assert.JSONEq(t, `{"tokens":87300,"resolution":"720p","video_input":true}`, jsonText(t, facts))
+				ctx["requestHeaders"] = object{"X-Modelspan-Metered-Images": sign("\n", public)}
+				_, err = call("buildSubmitRequest", ctx)
+				require.ErrorContains(t, err, "not verified")
+				ctx["requestHeaders"] = object{"X-Modelspan-Metered-Images": sign("\nreference_video\n", public)}
+				submit, err := call("buildSubmitRequest", ctx)
+				require.NoError(t, err)
+				assert.Equal(t, videos, submit["body"].(object)["content"])
+				assert.NotContains(t, submit["body"].(object), "video_input")
+				for len(videos) < tc.limit {
+					videos = append(videos, part(public))
+				}
+				body["content"] = videos
+				_, err = call("extractUsage", ctx)
+				require.NoError(t, err)
+				body["content"] = append(videos, part(public))
+				_, err = call("extractUsage", ctx)
+				require.ErrorContains(t, err, "Too many reference")
+				body["content"] = []any{part(asset)}
+				ctx["requestHeaders"] = object{"X-Modelspan-Metered-Images": sign("\nreference_video\n", asset)}
+				_, err = call("extractUsage", ctx)
+				require.ErrorContains(t, err, "public HTTPS")
+				_, err = call("buildSubmitRequest", ctx)
+				require.ErrorContains(t, err, "public HTTPS")
+				ctx["config"] = object{"videoAssetModels": object{tc.family: true}}
+				submit, err = call("buildSubmitRequest", ctx)
+				require.NoError(t, err)
+				assert.Equal(t, body["content"], submit["body"].(object)["content"])
+				receipt := object{"status": "succeeded", "usage": object{"total_tokens": 173700}}
+				finalFacts, err := call("extractUsageOnComplete", ctx, object{"status": "SUCCESS"}, receipt)
+				require.NoError(t, err)
+				assert.JSONEq(t, `{"tokens":173700}`, jsonText(t, finalFacts))
+			})
+		}
+	})
+	t.Run("video role, compatible references, and editing constraints", func(t *testing.T) {
+		video := object{"type": "video_url", "role": "reference_video", "video_url": object{"url": "https://media.example/a.mp4"}}
+		image := object{"type": "image_url", "role": "first_frame", "image_url": object{"url": "https://media.example/a.png"}}
+		audio := object{"type": "audio_url", "role": "reference_audio", "audio_url": object{"url": "https://media.example/a.mp3"}}
+		ctx := contextFor(object{"content": []any{video, audio}})
+		ctx["model"] = "seedance-2-0"
+		_, err := call("extractUsage", ctx)
+		require.NoError(t, err)
+		ctx["requestBody"] = object{"content": []any{video, image}}
+		_, err = call("extractUsage", ctx)
+		require.ErrorContains(t, err, "without other references")
+		for _, mode := range []string{"edit", "extend"} {
+			param := object{"content": []any{video}, "omni_reference_task_type": mode, "duration": 4}
+			ctx["model"], ctx["requestBody"] = model, param
+			_, err = call("extractUsage", ctx)
+			require.ErrorContains(t, err, "adaptive ratio")
+			param["ratio"] = "adaptive"
+			_, err = call("extractUsage", ctx)
+			if mode == "edit" {
+				require.ErrorContains(t, err, "duration -1")
+				param["duration"] = -1
+				_, err = call("extractUsage", ctx)
+			}
+			require.NoError(t, err)
+		}
+	})
+	t.Run("draft finals retain the video tariff after the draft receipt replaces its inputs", func(t *testing.T) {
+		source := object{"content": []any{object{"type": "video_url", "role": "reference_video", "video_url": object{"url": "https://media.example/a.mp4"}}}, "draft": true}
+		intent, err := plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "decodeRequest"},
+			object{"model": model, "body": object{"kind": "json", "value": source}})
+		require.NoError(t, err)
+		require.Equal(t, "draft_with_video", intent.(object)["action"])
+		ctx := contextFor(object{"content": []any{object{"type": "draft_task", "draft_task": object{"id": "task_draft"}}}, "resolution": "4k"})
+		ctx["originTasks"] = []any{object{"taskId": "task_draft", "upstreamTaskId": "provider-id", "status": "SUCCESS",
+			"action": intent.(object)["action"], "data": object{"model": alias, "duration": 4}}}
+		facts, err := call("extractUsage", ctx)
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"tokens":785700,"resolution":"4k","video_input":true}`, jsonText(t, facts))
+		_, err = call("buildSubmitRequest", ctx)
+		require.NoError(t, err)
 	})
 }
 

@@ -170,7 +170,7 @@
 </tr>
 </tbody></table>
 </div>
-<p>通过素材 ID 引用私有图片时，请按所用协议注册素材：<a href="#%E7%81%AB%E5%B1%B1%E6%96%B9%E8%88%9F%E5%8E%9F%E7%94%9F%E7%B4%A0%E6%9D%90%E5%BA%93">火山方舟原生素材库</a> · <a href="#modelspan-%E5%8F%82%E8%80%83%E5%9B%BE%E7%B4%A0%E6%9D%90%E5%BA%93">ModelSpan 参考图素材库</a>。</p>
+<p>使用素材 ID 时，方舟原生接口可引用<a href="#%E7%81%AB%E5%B1%B1%E6%96%B9%E8%88%9F%E5%8E%9F%E7%94%9F%E7%B4%A0%E6%9D%90%E5%BA%93">原生素材库</a>中的素材，通用接口可引用 <a href="#modelspan-%E5%8F%82%E8%80%83%E5%9B%BE%E7%B4%A0%E6%9D%90%E5%BA%93">ModelSpan 参考图素材库</a>中的图片。</p>
 <section>
 <span class="bookmark" id="auth" aria-hidden="true"></span>
 <span class="bookmark" id="auth-title" aria-hidden="true"></span>
@@ -191,9 +191,10 @@ export REFERENCE_IMAGE_URL=&quot;https://cdn.translate.alibaba.com/r/wanx-demo-1
 <tr>
 <th scope="col">模型</th>
 <th scope="col">输出分辨率</th>
-<th scope="col">指定时长</th>
+<th scope="col">输出时长</th>
 <th scope="col">参考图上限</th>
 <th scope="col">参考音频上限</th>
+<th scope="col">参考视频上限（段数 / 总时长）</th>
 </tr>
 </thead>
 <tbody><tr>
@@ -202,6 +203,7 @@ export REFERENCE_IMAGE_URL=&quot;https://cdn.translate.alibaba.com/r/wanx-demo-1
 <td>4–15 秒</td>
 <td>9 张</td>
 <td>3 段</td>
+<td>3 段 / 15 秒</td>
 </tr>
 <tr>
 <td>Seedance 2.0 Fast</td>
@@ -209,6 +211,7 @@ export REFERENCE_IMAGE_URL=&quot;https://cdn.translate.alibaba.com/r/wanx-demo-1
 <td>4–15 秒</td>
 <td>9 张</td>
 <td>3 段</td>
+<td>3 段 / 15 秒</td>
 </tr>
 <tr>
 <td>Seedance 2.0 Mini</td>
@@ -216,6 +219,7 @@ export REFERENCE_IMAGE_URL=&quot;https://cdn.translate.alibaba.com/r/wanx-demo-1
 <td>4–15 秒</td>
 <td>9 张</td>
 <td>3 段</td>
+<td>3 段 / 15 秒</td>
 </tr>
 <tr>
 <td>Seedance 2.5 标准版</td>
@@ -223,6 +227,7 @@ export REFERENCE_IMAGE_URL=&quot;https://cdn.translate.alibaba.com/r/wanx-demo-1
 <td>4–30 秒</td>
 <td>30 张</td>
 <td>10 段</td>
+<td>10 段 / 30 秒</td>
 </tr>
 <tr>
 <td>Seedance 2.5 Flash</td>
@@ -230,10 +235,11 @@ export REFERENCE_IMAGE_URL=&quot;https://cdn.translate.alibaba.com/r/wanx-demo-1
 <td>4–30 秒</td>
 <td>10 张</td>
 <td>5 段</td>
+<td>5 段 / 30 秒</td>
 </tr>
 </tbody></table>
 </div>
-<p>火山方舟原生接口另支持 <code>duration: -1</code>，由模型选择时长。所有模型均可使用公网 HTTPS 参考图。Mini 的参考图请直接传公网 URL。参考音频使用方舟原生接口提交。参考视频输入暂未开放。</p>
+<p>方舟原生接口支持 <code>duration: -1</code>，由模型选择输出时长。五款模型均可接收公网 HTTPS 参考图和参考视频。参考音频和<a href="#%E4%BD%BF%E7%94%A8%E5%8F%82%E8%80%83%E8%A7%86%E9%A2%91">参考视频</a>请用方舟原生接口提交。Mini 的参考素材请直接传公网 HTTPS 地址。</p>
 </section>
 <section>
 <span class="bookmark" id="ark" aria-hidden="true"></span>
@@ -241,7 +247,7 @@ export REFERENCE_IMAGE_URL=&quot;https://cdn.translate.alibaba.com/r/wanx-demo-1
 <span class="bookmark" id="火山方舟原生协议" aria-hidden="true"></span>
 <span class="bookmark" id="火山方舟原生协议-title" aria-hidden="true"></span>
 <h2 id="火山方舟原生接口">火山方舟原生接口</h2>
-<p>方舟 SDK 的 <code>base_url</code> 为 <code>https://tk12.karsop.cn/api/v3</code>，<code>api_key</code> 填 ModelSpan API Key。创建视频时可直接传入公网参考图。要引用已注册的私有图片，见<a href="#%E7%81%AB%E5%B1%B1%E6%96%B9%E8%88%9F%E5%8E%9F%E7%94%9F%E7%B4%A0%E6%9D%90%E5%BA%93">火山方舟原生素材库</a>。</p>
+<p>方舟 SDK 的 <code>base_url</code> 为 <code>https://tk12.karsop.cn/api/v3</code>，<code>api_key</code> 填 ModelSpan API Key。公网素材可直接传 HTTPS 地址，注册素材的用法见<a href="#%E7%81%AB%E5%B1%B1%E6%96%B9%E8%88%9F%E5%8E%9F%E7%94%9F%E7%B4%A0%E6%9D%90%E5%BA%93">火山方舟原生素材库</a>。</p>
 <span class="bookmark" id="python" aria-hidden="true"></span>
 <span class="bookmark" id="python-title" aria-hidden="true"></span>
 <h3 id="创建任务">创建任务</h3>
@@ -294,7 +300,7 @@ print(job.id)
 <tr>
 <td><code>content</code></td>
 <td>array，必填</td>
-<td>文本、图像或音频内容。纯文本生成只需一个 <code>{&quot;type&quot;:&quot;text&quot;,&quot;text&quot;:&quot;…&quot;}</code> 元素，提示词最长 4,000 个字符。基于样片生成正式片时，只传一个 <code>draft_task</code> 元素。</td>
+<td>文本、图像、视频或音频内容。纯文本生成只需一个 <code>{&quot;type&quot;:&quot;text&quot;,&quot;text&quot;:&quot;…&quot;}</code> 元素，提示词最长 4,000 个字符。基于样片生成正式片时，只传一个 <code>draft_task</code> 元素。</td>
 </tr>
 <tr>
 <td><code>resolution</code></td>
@@ -353,7 +359,7 @@ print(job.id)
 </tr>
 </tbody></table>
 </div>
-<p><strong>参考音频</strong>　使用 <code>{&quot;type&quot;:&quot;audio_url&quot;,&quot;audio_url&quot;:{&quot;url&quot;:&quot;…&quot;},&quot;role&quot;:&quot;reference_audio&quot;}</code>。2.0 系列使用音频时需同时提供参考图。2.5 标准版和 Flash 可单独使用参考音频。图像或音频参考任务使用 2.5 系列时可指定 <code>omni_reference_task_type: &quot;reference&quot;</code>。</p>
+<p><strong>参考音频</strong>　使用 <code>{&quot;type&quot;:&quot;audio_url&quot;,&quot;audio_url&quot;:{&quot;url&quot;:&quot;…&quot;},&quot;role&quot;:&quot;reference_audio&quot;}</code>。2.0 系列使用音频时需同时提供参考图或参考视频。2.5 标准版和 Flash 可单独使用参考音频。</p>
 <p><strong>基于样片生成正式片（仅 Seedance 2.5 标准版）</strong></p>
 <ol>
 <li>调用 <code>POST /api/v3/contents/generations/tasks</code> 创建样片。填写提示词及所需参考素材，设置 <code>&quot;draft&quot;: true</code> 和 <code>&quot;resolution&quot;: &quot;480p&quot;</code>。保存返回的 <code>cgt-…</code> 任务号，等样片状态变为 <code>succeeded</code>。</li>
@@ -396,11 +402,25 @@ print(job.id)
 </tr>
 </tbody></table>
 </div>
-<p>正式片会返回新的 <code>cgt-…</code> 任务号。用新任务号查询进度与下载地址。样片和正式片分别计费，可用各自的任务号查询账单。<a href="https://docs.volcengine.com/docs/ark/seedance-2-5?lang=zh">火山方舟样片模式说明</a></p>
+<p>正式片会返回新的 <code>cgt-…</code> 任务号。样片和正式片分别计费，可用各自的任务号查询账单。样片使用了参考视频时，正式片按其目标分辨率使用「含视频输入」单价。<a href="https://docs.volcengine.com/docs/ark/seedance-2-5?lang=zh">火山方舟样片模式说明</a></p>
 <h4 id="创建成功响应">创建成功响应</h4>
 <p>HTTP 200。响应体只有 <code>id</code>。用这个方舟任务号<a href="#%E6%9F%A5%E8%AF%A2%E4%BB%BB%E5%8A%A1%E4%B8%8E%E4%B8%8B%E8%BD%BD%E5%8E%9F%E7%89%87">查询生成结果</a>或<a href="#%E6%8C%89%E4%BB%BB%E5%8A%A1%E6%9F%A5%E8%AF%A2%E8%B4%A6%E5%8D%95">查询账单</a>。</p>
 <figure><pre><code class="language-json">{&quot;id&quot;: &quot;cgt-&lt;任务号&gt;&quot;}
 </code></pre></figure>
+<h3 id="使用参考视频">使用参考视频</h3>
+<p>调用 <code>POST /api/v3/contents/generations/tasks</code>。以下是 Seedance 2.0 标准版生成 4 秒视频的请求体。将示例地址替换为无需登录即可下载的 HTTPS 视频直链，支持 MP4、MOV。</p>
+<figure><pre><code class="language-json">{
+  &quot;model&quot;: &quot;doubao-seedance-2-0-260128&quot;,
+  &quot;content&quot;: [
+    {&quot;type&quot;: &quot;text&quot;, &quot;text&quot;: &quot;参考视频中的镜头运动，生成一段沿海岸线飞行的画面。&quot;},
+    {&quot;type&quot;: &quot;video_url&quot;, &quot;role&quot;: &quot;reference_video&quot;, &quot;video_url&quot;: {&quot;url&quot;: &quot;https://cdn.example.com/coast.mp4&quot;}}
+  ],
+  &quot;resolution&quot;: &quot;480p&quot;,
+  &quot;duration&quot;: 4
+}
+</code></pre></figure>
+<p>2.0 标准版、2.0 Fast、2.5 标准版和 2.5 Flash 也可将 <code>video_url.url</code> 换成当前账户已就绪的 <code>asset://asset-…</code> 视频素材。Mini 只接收公网 HTTPS 视频直链。每个 <code>video_url</code> 元素对应一段视频，段数与总时长见<a href="#%E9%89%B4%E6%9D%83%E4%B8%8E%E6%A8%A1%E5%9E%8B">模型表</a>。</p>
+<p>2.5 系列仅参考视频风格或动作时，可设 <code>omni_reference_task_type: &quot;reference&quot;</code>。编辑原视频时设为 <code>&quot;edit&quot;</code>，并传 <code>ratio: &quot;adaptive&quot;</code>、<code>duration: -1</code>，待编辑视频为 4–30 秒。延长视频时设为 <code>&quot;extend&quot;</code>，使用 <code>ratio: &quot;adaptive&quot;</code> 并可指定输出时长。</p>
 <h3 id="用两张图指定首尾帧">用两张图指定首尾帧</h3>
 <p>准备两张可通过公网 HTTPS 访问的图片。第一张指定开场画面，第二张指定结束画面。复制命令后，按提示粘贴两个地址。</p>
 <figure><pre><code class="language-bash">read -r -p &#39;首帧图片 URL：&#39; FIRST_FRAME_URL
@@ -417,7 +437,7 @@ ARK_ID=$(curl --fail-with-body -sS &quot;$MODELSPAN_ORIGIN/api/v3/contents/gener
     resolution: &quot;720p&quot;, duration: 4, ratio: &quot;adaptive&quot;
   }&#39;)&quot; | jq -er &#39;.id // empty&#39;) &amp;&amp; echo &quot;$ARK_ID&quot;
 </code></pre></figure>
-<p>只指定开头时，保留 <code>first_frame</code>，删去 <code>last_frame</code>。2.5 的首尾帧任务使用 <code>adaptive</code> 比例，也可省略 <code>ratio</code>。同一任务中，首尾帧不能与其他参考图或参考音频混用。</p>
+<p>只指定开头时，保留 <code>first_frame</code>，删去 <code>last_frame</code>。2.5 的首尾帧任务使用 <code>adaptive</code> 比例，也可省略 <code>ratio</code>。同一任务中，首尾帧不能与其他参考图、参考视频或参考音频混用。</p>
 <span class="bookmark" id="native-tasks" aria-hidden="true"></span>
 <span class="bookmark" id="native-tasks-title" aria-hidden="true"></span>
 <h3 id="查询任务与下载原片">查询任务与下载原片</h3>
@@ -717,7 +737,7 @@ export ARK_ASSET_ID &amp;&amp; echo &quot;$ARK_ASSET_ID&quot;
 </tr>
 <tr>
 <td><code>Active</code></td>
-<td>图片已就绪，可在视频请求中使用 <code>asset://</code> 加完整素材号。</td>
+<td>素材已就绪，可在支持素材 ID 的模型中使用 <code>asset://</code> 加完整素材号。</td>
 </tr>
 <tr>
 <td><code>Failed</code></td>
@@ -727,6 +747,10 @@ export ARK_ASSET_ID &amp;&amp; echo &quot;$ARK_ASSET_ID&quot;
 </div>
 <p>HTTP 请求出错时，错误码和说明位于 <code>ResponseMetadata.Error.Code</code> 和 <code>ResponseMetadata.Error.Message</code>。排查时保留 <code>ResponseMetadata.RequestId</code>。<a href="https://docs.volcengine.com/docs/ark/get-asset-api?lang=zh">火山方舟 GetAsset 字段说明</a></p>
 <h3 id="在视频任务中引用素材">在视频任务中引用素材</h3>
+<p>注册参考视频时，调用同一个 <code>CreateAsset</code>，将 <code>AssetType</code> 设为 <code>Video</code>，<code>URL</code> 填原视频的公网 HTTPS 直链。下面的请求体可配合上文的 <code>asset_action</code> 使用。请替换组号和文件地址。</p>
+<figure><pre><code class="language-json">{&quot;GroupId&quot;:&quot;group-&lt;素材组号&gt;&quot;,&quot;AssetType&quot;:&quot;Video&quot;,&quot;URL&quot;:&quot;https://cdn.example.com/coast.mp4&quot;,&quot;Name&quot;:&quot;海岸航拍&quot;}
+</code></pre></figure>
+<p>用返回的 <code>Result.Id</code> 查询 <code>GetAsset</code>。当 <code>Result.Status</code> 为 <code>Active</code> 且 <code>Result.AssetType</code> 为 <code>Video</code> 时，将 <code>asset://</code> 加完整素材号填入<a href="#%E4%BD%BF%E7%94%A8%E5%8F%82%E8%80%83%E8%A7%86%E9%A2%91">参考视频请求</a>的 <code>content[].video_url.url</code>。</p>
 <p>以下示例使用同一账户已就绪的图片，提交一笔 Seedance 2.0 标准版、480p、4 秒视频任务。把完整素材号拼成 <code>asset://asset-…</code>，填入 <code>content[].image_url.url</code>，并将 <code>role</code> 设为 <code>reference_image</code>。Seedance 2.0 Mini 请使用公网 HTTPS 图片地址。</p>
 <figure><pre><code class="language-bash">ARK_ID=$(curl --fail-with-body -sS &quot;$MODELSPAN_ORIGIN/api/v3/contents/generations/tasks&quot; \
   -H &quot;Authorization: Bearer $MODELSPAN_API_KEY&quot; -H &#39;Content-Type: application/json&#39; \
@@ -906,6 +930,50 @@ curl -fsS -H &quot;$AUTH&quot; &quot;$ASSETS/items/$ASSET_ID&quot; | jq &#39;.da
 <span class="bookmark" id="usage" aria-hidden="true"></span>
 <span class="bookmark" id="usage-title" aria-hidden="true"></span>
 <h2 id="额度与视频账单">额度与视频账单</h2>
+<h3 id="参考视频计费">参考视频计费</h3>
+<p>含参考视频的任务按火山方舟在线推理原价结算。下表单位为人民币元 / 百万 token，按模型和<strong>输出分辨率</strong>选择单价。公网视频与素材库视频使用同一单价。</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">模型</th>
+<th scope="col">480p / 720p</th>
+<th scope="col">1080p</th>
+<th scope="col">4K</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Seedance 2.0 标准版</td>
+<td>28</td>
+<td>31</td>
+<td>—</td>
+</tr>
+<tr>
+<td>Seedance 2.0 Fast</td>
+<td>22</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>Seedance 2.0 Mini</td>
+<td>14</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>Seedance 2.5 标准版</td>
+<td>42</td>
+<td>46</td>
+<td>19</td>
+</tr>
+<tr>
+<td>Seedance 2.5 Flash</td>
+<td>28</td>
+<td>—</td>
+<td>—</td>
+</tr>
+</tbody></table>
+</div>
+<p>提交时按预计输出用量和对应单价预扣额度。完成后按实际总用量结算，其中包括输入视频的用量。例如，2.0 标准版生成 720p 视频，若回执为 100,000 token，按 28 元 / 百万 token 结算为 2.80 元。仅使用文本、图片或音频时适用「不含视频输入」单价。<a href="https://docs.volcengine.com/docs/ark/model-pricing?lang=zh">火山方舟模型价格</a></p>
 <h3 id="查询密钥额度">查询密钥额度</h3>
 <figure><pre><code class="language-bash">curl -fsS &quot;$MODELSPAN_ORIGIN/api/usage/token/&quot; \
   -H &quot;Authorization: Bearer $MODELSPAN_API_KEY&quot;

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 
 	"gorm.io/gorm"
@@ -93,6 +94,11 @@ func (l library) prepareVideo(c *gin.Context) {
 			return
 		}
 	}
+	videoInput := slices.Contains(mediaTypes, "video")
+	if videoInput && c.FullPath() != arkvideo.Path {
+		respondError(c, problem(400, "invalid_references", "Submit reference videos through the Ark video generation endpoint"))
+		return
+	}
 	limit := rutyReferenceImageLimits[modelName]
 	if limit == 0 {
 		// A local asset URI must never be sent to a different video model.
@@ -123,7 +129,7 @@ func (l library) prepareVideo(c *gin.Context) {
 		id, isAsset := strings.CutPrefix(value, assetScheme)
 		if !isAsset {
 			if !publicMediaURL(value) {
-				respondError(c, problem(http.StatusBadRequest, "invalid_image_references", "Reference images require public HTTPS URLs or ModelSpan asset URIs"))
+				respondError(c, problem(http.StatusBadRequest, "invalid_image_references", "Reference media require public HTTPS URLs or ModelSpan asset URIs"))
 				return
 			}
 			continue
@@ -161,26 +167,45 @@ func (l library) prepareVideo(c *gin.Context) {
 			return
 		}
 		if binding.ID != "" && !sameAssetAccount(binding, row) {
-			respondError(c, problem(http.StatusBadRequest, "incompatible_asset_accounts", "Reference assets must use the same asset channel and upstream account"))
+			respondError(c, problem(http.StatusBadRequest, "incompatible_asset_accounts", "These reference assets cannot be used together"))
 			return
 		}
 		binding = row
 		images[i] = row.UpstreamURI
 	}
-	if binding.ID == "" {
-		// Public media can use any metered video channel. Bind the validated
+	if binding.ID == "" && !videoInput {
+		// Public images and audio can use any metered channel. Bind the validated
 		// URLs to its credential after the ordinary distributor selects it.
 		c.Set(publicVideoRefs, images)
 		for _, id := range l.channelIDs {
 			channel, err := l.loadChannel(id)
 			if err == nil && channel.pluginKey == rutyPlugin && channel.referenceLimits()[modelName] >= len(images) {
-				channel.markImages(c, images)
+				channel.markImages(c, images, false)
 			}
 		}
 		c.Next()
 		return
 	}
-	channel, err := l.clientFor(binding)
+	var channel assetChannel
+	if videoInput {
+		// Reference-video pricing and its signed preflight are enabled together
+		// on the configured metered route, including for public-only inputs.
+		id := common.GetEnvOrDefault("MODELSPAN_TOKENSTACK_ASSET_CHANNEL", 0)
+		if id <= 0 || binding.ID != "" && binding.ChannelID != id {
+			respondError(c, problem(400, "reference_video_unavailable", "This route cannot use the supplied reference video"))
+			return
+		}
+		if binding.ID == "" {
+			channel, err = l.loadChannel(id)
+		} else {
+			channel, err = l.clientFor(binding)
+		}
+		if err == nil && (channel.provider != providerTokenStack || channel.pluginKey != tokenStackPlugin) {
+			err = problem(400, "reference_video_unavailable", "This route cannot use the supplied reference video")
+		}
+	} else {
+		channel, err = l.clientFor(binding)
+	}
 	if err != nil {
 		respondError(c, err)
 		return
@@ -241,7 +266,7 @@ func (l library) prepareVideo(c *gin.Context) {
 	c.Set(common.KeyBodyStorage, replacement)
 	c.Request.Body = io.NopCloser(common.NewReplayableBodyReader(replacement))
 	c.Request.ContentLength = int64(len(data))
-	channel.markImages(c, images)
+	channel.markImages(c, images, videoInput)
 	if common.GetContextKeyString(c, constant.ContextKeyUsingGroup) == "auto" {
 		common.SetContextKey(c, constant.ContextKeyAutoGroup, group)
 	}
@@ -259,8 +284,12 @@ func invalidReferenceCount(limit int) *assetError {
 	return problem(http.StatusBadRequest, "invalid_image_references", fmt.Sprintf("image_urls must contain 1 to %d HTTPS URLs or ModelSpan asset URIs for this model and resolution", limit))
 }
 
-func (a assetChannel) markImages(c *gin.Context, images []string) {
-	marker := digest(a.accountHash + "\n" + strings.Join(images, "\n"))
+func (a assetChannel) markImages(c *gin.Context, images []string, videoInput bool) {
+	prefix := a.accountHash + "\n"
+	if videoInput {
+		prefix += "reference_video\n"
+	}
+	marker := digest(prefix + strings.Join(images, "\n"))
 	if a.pluginKey == tokenStackPlugin {
 		if previous := c.GetHeader(checkedStackImages); previous != "" {
 			marker = previous + "," + marker
@@ -289,7 +318,7 @@ func LimitVideoSubmitRetries(c *gin.Context) {
 			key := common.GetContextKeyString(c, constant.ContextKeyChannelKey)
 			if key != "" {
 				selected := assetChannel{pluginKey: tokenStackPlugin, accountHash: digest(key)}
-				selected.markImages(c, refs)
+				selected.markImages(c, refs, false)
 			}
 		}
 	default:
