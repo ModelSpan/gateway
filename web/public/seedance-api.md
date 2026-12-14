@@ -19,6 +19,8 @@
 
 使用素材 ID 时，方舟原生接口可引用[原生素材库](#火山方舟原生素材库)中的素材，通用接口可引用 [ModelSpan 参考图素材库](#modelspan-参考图素材库)中的图片。
 
+已有视频需要局部修改或续拍时，请使用方舟原生接口和 Seedance 2.5 标准版或 Flash。可直接查看[视频编辑](#视频编辑)和[视频延长](#视频延长)示例。
+
 ## 鉴权与模型
 
 在[控制台的 API Key 页面](https://tk12.karsop.cn/keys)创建密钥。视频接口使用 Bearer 鉴权，创建请求使用 JSON。命令行示例使用 Bash、curl 和 jq。先在终端设置下列变量。
@@ -92,6 +94,7 @@ print(job.id)
 | `resolution` | string | 普通任务默认 `720p`。2.5 标准版样片使用 `480p`。基于样片生成正式片时必须指定目标分辨率，见下方说明。 |
 | `duration` | integer | 普通任务省略时长时，2.0 默认为 5 秒，2.5 自动选择时长。基于样片生成正式片时沿用样片时长，请省略此字段。 |
 | `ratio` | string | `adaptive`、`21:9`、`16:9`、`4:3`、`1:1`、`3:4`、`9:16`。 |
+| `omni_reference_task_type` | string | 仅 2.5 系列。用 `auto` 自动判断任务类型，`reference` 参考素材生成新视频，`edit` [编辑原视频](#视频编辑)，`extend` [延长视频](#视频延长)。 |
 | `seed` | integer | 随机种子，取值 −1 至 2147483647。 |
 | `generate_audio`、`watermark` | boolean | 分别控制生成音轨和添加画面水印。 |
 | `callback_url` | string | 接收任务状态通知的公网 HTTPS 地址。 |
@@ -157,7 +160,87 @@ HTTP 200。响应体只有 `id`。用这个方舟任务号[查询生成结果](#
 
 2.0 标准版、2.0 Fast、2.5 标准版和 2.5 Flash 也可将 `video_url.url` 换成当前账户已就绪的 `asset://asset-…` 视频素材。Mini 只接收公网 HTTPS 视频直链。每个 `video_url` 元素对应一段视频，段数与总时长见[模型表](#鉴权与模型)。
 
-2.5 系列仅参考视频风格或动作时，可设 `omni_reference_task_type: "reference"`。编辑原视频时设为 `"edit"`，并传 `ratio: "adaptive"`、`duration: -1`，待编辑视频为 4–30 秒。延长视频时设为 `"extend"`，使用 `ratio: "adaptive"` 并可指定输出时长。
+在 2.5 系列中，同一段视频可以用来参考镜头运动、修改画面或续拍。用请求体顶层的 `omni_reference_task_type` 指定用途。三种模式下，视频在 `content` 中的 `role` 都是 `reference_video`。
+
+| 目标 | 模式 | `ratio` | `duration` |
+| --- | --- | --- | --- |
+| 借用原片的运镜或风格，生成新画面 | `reference` | 可指定比例 | 4–30 秒或 `-1` |
+| [修改原片中的画面或声音](#视频编辑) | `edit` | 必填 `adaptive` | 必填 `-1` |
+| [在原片开头或结尾续拍](#视频延长) | `extend` | 必填 `adaptive` | 4–30 秒或 `-1` |
+
+### 视频编辑
+
+用 Seedance 2.5 标准版或 Flash 修改原视频中的指定内容。待编辑视频须为 **4–30 秒**。显式传入 `ratio: "adaptive"` 和 `duration: -1`，输出沿用原片宽高比，时长与原片基本一致。即使原片为 6 秒，也应传 `-1`。
+
+下面的示例把行驶中的白色汽车改为深蓝色。提示词用 `@video1` 指向第一段视频，同时说明要修改的部位和要保留的细节。模型会重新生成画面，未指定的细节也可能变化。
+
+先按[鉴权与模型](#鉴权与模型)设置环境变量。在 Bash 中执行以下命令，按提示输入 MP4 或 MOV 的公网 HTTPS 直链，或当前账号下已就绪的[原生视频素材](#在视频任务中引用素材)地址（`asset://asset-…`）。
+
+```bash
+read -r -p '待编辑视频地址：' VIDEO_URL &&
+EDIT_ID=$(curl --fail-with-body -sS "$MODELSPAN_ORIGIN/api/v3/contents/generations/tasks" \
+  -H "Authorization: Bearer $MODELSPAN_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d "$(jq -n --arg video "$VIDEO_URL" '{
+    model: "doubao-seedance-2-5-260628",
+    content: [
+      {type: "text", text: "把 @video1 中白色汽车的车身改成深蓝色。保留车窗反光、车轮、行驶轨迹、背景和镜头运动。"},
+      {type: "video_url", role: "reference_video", video_url: {url: $video}}
+    ],
+    omni_reference_task_type: "edit",
+    ratio: "adaptive",
+    duration: -1,
+    resolution: "720p"
+  }')" | jq -er '.id // error(.error.message // "未返回任务号")') &&
+echo "$EDIT_ID"
+```
+
+**配合图片替换物体**　如需按实物照片更换杯子，将以下对象追加到 `content` 数组，用实际图片地址替换示例地址。把原提示词改为「将 @video1 中桌上的杯子替换成 @image1 中的白瓷杯，保留杯子的位置、手指动作和桌面阴影」。图片的角色填 `reference_image`，不能与首帧或尾帧模式混用。
+
+```json
+{"type": "image_url", "role": "reference_image", "image_url": {"url": "https://cdn.example.com/cup.png"}}
+```
+
+提交成功后，`EDIT_ID` 保存返回的 `cgt-…` 任务号。在同一终端执行 `ARK_ID="$EDIT_ID"`，再[查询任务与下载原片](#查询任务与下载原片)。
+
+### 视频延长
+
+从原片结尾继续拍摄，或补出开头之前的画面。用 `omni_reference_task_type: "extend"`，并显式传入 `ratio: "adaptive"`。在提示词里写明「向后延长」或「向前延长」，再说明衔接处的主体动作、运动方向和镜头位置。
+
+下面用 Seedance 2.5 Flash 续拍一段骑行视频。原片结尾，骑行者正沿海岸公路驶向弯道。请求将输出时长设为 8 秒。也可传 4–30 之间的其他整数，或传 `-1` 让模型选择时长。实际成片时长以查询响应的 `duration` 为准。
+
+先按[鉴权与模型](#鉴权与模型)设置环境变量。运行命令后输入原视频的公网 HTTPS 直链或已就绪的 `asset://asset-…` 视频地址。
+
+```bash
+read -r -p '待延长视频地址：' VIDEO_URL &&
+EXTEND_ID=$(curl --fail-with-body -sS "$MODELSPAN_ORIGIN/api/v3/contents/generations/tasks" \
+  -H "Authorization: Bearer $MODELSPAN_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d "$(jq -n --arg video "$VIDEO_URL" '{
+    model: "doubao-seedance-2-5-flash-261115",
+    content: [
+      {type: "text", text: "向后延长 @video1。骑行者保持原来的速度向右过弯，镜头继续从后方跟拍，弯道尽头逐渐露出一座白色灯塔。保持黄昏的光线，不切镜。"},
+      {type: "video_url", role: "reference_video", video_url: {url: $video}}
+    ],
+    omni_reference_task_type: "extend",
+    ratio: "adaptive",
+    duration: 8,
+    resolution: "720p"
+  }')" | jq -er '.id // error(.error.message // "未返回任务号")') &&
+echo "$EXTEND_ID"
+```
+
+**向前延长**　保留上述参数，把提示词改为「向前延长 @video1。骑行者从路边起步，逐渐加速进入海岸公路。镜头移到骑行者身后，衔接原片开头的构图和速度」。无需增加方向字段。
+
+提交成功后，在同一终端执行 `ARK_ID="$EXTEND_ID"`，再[查询任务与下载原片](#查询任务与下载原片)。状态为 `succeeded` 时，`content.video_url` 是本次生成结果的下载地址。
+
+#### 编辑和延长常见问题
+
+| 现象 | 排查方法 |
+| --- | --- |
+| 提交时提示参数无效 | 确认使用 `POST /api/v3/contents/generations/tasks`、2.5 系列方舟模型 ID 和 `reference_video`。两种模式都要传 `ratio: "adaptive"`，编辑时还要传数字 `-1`。 |
+| 任务已创建，随后失败 | 用任务号查询 `error.code` 和 `error.message`。确认直链未过期，或素材状态为 `Active`、类型为 `Video`。检查编辑原片时长和[参考视频总时长上限](#鉴权与模型)。 |
+| 编辑短片时预扣额度较高 | 两种模式都按[含视频输入](#参考视频计费)计费。2.5 系列传 `duration: -1` 时按 30 秒估算输出用量，完成后按实际用量结算。可用各自的任务号[查询账单](#按任务查询账单)。 |
 
 ### 用两张图指定首尾帧
 

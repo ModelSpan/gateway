@@ -94,6 +94,9 @@
       <a href="#鉴权与模型">鉴权与模型</a>
       <a href="#火山方舟原生接口">火山方舟原生接口</a>
       <a class="sub" href="#创建任务">创建任务</a>
+      <a class="sub" href="#使用参考视频">使用参考视频</a>
+      <a class="sub" href="#视频编辑">视频编辑</a>
+      <a class="sub" href="#视频延长">视频延长</a>
       <a class="sub" href="#查询任务与下载原片">查询任务与下载原片</a>
       <a href="#modelspan-通用视频接口">ModelSpan 通用视频接口</a>
       <a class="sub" href="#创建视频任务">创建视频任务</a>
@@ -171,6 +174,7 @@
 </tbody></table>
 </div>
 <p>使用素材 ID 时，方舟原生接口可引用<a href="#%E7%81%AB%E5%B1%B1%E6%96%B9%E8%88%9F%E5%8E%9F%E7%94%9F%E7%B4%A0%E6%9D%90%E5%BA%93">原生素材库</a>中的素材，通用接口可引用 <a href="#modelspan-%E5%8F%82%E8%80%83%E5%9B%BE%E7%B4%A0%E6%9D%90%E5%BA%93">ModelSpan 参考图素材库</a>中的图片。</p>
+<p>已有视频需要局部修改或续拍时，请使用方舟原生接口和 Seedance 2.5 标准版或 Flash。可直接查看<a href="#%E8%A7%86%E9%A2%91%E7%BC%96%E8%BE%91">视频编辑</a>和<a href="#%E8%A7%86%E9%A2%91%E5%BB%B6%E9%95%BF">视频延长</a>示例。</p>
 <section>
 <span class="bookmark" id="auth" aria-hidden="true"></span>
 <span class="bookmark" id="auth-title" aria-hidden="true"></span>
@@ -318,6 +322,11 @@ print(job.id)
 <td><code>adaptive</code>、<code>21:9</code>、<code>16:9</code>、<code>4:3</code>、<code>1:1</code>、<code>3:4</code>、<code>9:16</code>。</td>
 </tr>
 <tr>
+<td><code>omni_reference_task_type</code></td>
+<td>string</td>
+<td>仅 2.5 系列。用 <code>auto</code> 自动判断任务类型，<code>reference</code> 参考素材生成新视频，<code>edit</code> <a href="#%E8%A7%86%E9%A2%91%E7%BC%96%E8%BE%91">编辑原视频</a>，<code>extend</code> <a href="#%E8%A7%86%E9%A2%91%E5%BB%B6%E9%95%BF">延长视频</a>。</td>
+</tr>
+<tr>
 <td><code>seed</code></td>
 <td>integer</td>
 <td>随机种子，取值 −1 至 2147483647。</td>
@@ -420,7 +429,106 @@ print(job.id)
 }
 </code></pre></figure>
 <p>2.0 标准版、2.0 Fast、2.5 标准版和 2.5 Flash 也可将 <code>video_url.url</code> 换成当前账户已就绪的 <code>asset://asset-…</code> 视频素材。Mini 只接收公网 HTTPS 视频直链。每个 <code>video_url</code> 元素对应一段视频，段数与总时长见<a href="#%E9%89%B4%E6%9D%83%E4%B8%8E%E6%A8%A1%E5%9E%8B">模型表</a>。</p>
-<p>2.5 系列仅参考视频风格或动作时，可设 <code>omni_reference_task_type: &quot;reference&quot;</code>。编辑原视频时设为 <code>&quot;edit&quot;</code>，并传 <code>ratio: &quot;adaptive&quot;</code>、<code>duration: -1</code>，待编辑视频为 4–30 秒。延长视频时设为 <code>&quot;extend&quot;</code>，使用 <code>ratio: &quot;adaptive&quot;</code> 并可指定输出时长。</p>
+<p>在 2.5 系列中，同一段视频可以用来参考镜头运动、修改画面或续拍。用请求体顶层的 <code>omni_reference_task_type</code> 指定用途。三种模式下，视频在 <code>content</code> 中的 <code>role</code> 都是 <code>reference_video</code>。</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">目标</th>
+<th scope="col">模式</th>
+<th scope="col"><code>ratio</code></th>
+<th scope="col"><code>duration</code></th>
+</tr>
+</thead>
+<tbody><tr>
+<td>借用原片的运镜或风格，生成新画面</td>
+<td><code>reference</code></td>
+<td>可指定比例</td>
+<td>4–30 秒或 <code>-1</code></td>
+</tr>
+<tr>
+<td><a href="#%E8%A7%86%E9%A2%91%E7%BC%96%E8%BE%91">修改原片中的画面或声音</a></td>
+<td><code>edit</code></td>
+<td>必填 <code>adaptive</code></td>
+<td>必填 <code>-1</code></td>
+</tr>
+<tr>
+<td><a href="#%E8%A7%86%E9%A2%91%E5%BB%B6%E9%95%BF">在原片开头或结尾续拍</a></td>
+<td><code>extend</code></td>
+<td>必填 <code>adaptive</code></td>
+<td>4–30 秒或 <code>-1</code></td>
+</tr>
+</tbody></table>
+</div>
+<h3 id="视频编辑">视频编辑</h3>
+<p>用 Seedance 2.5 标准版或 Flash 修改原视频中的指定内容。待编辑视频须为 <strong>4–30 秒</strong>。显式传入 <code>ratio: &quot;adaptive&quot;</code> 和 <code>duration: -1</code>，输出沿用原片宽高比，时长与原片基本一致。即使原片为 6 秒，也应传 <code>-1</code>。</p>
+<p>下面的示例把行驶中的白色汽车改为深蓝色。提示词用 <code>@video1</code> 指向第一段视频，同时说明要修改的部位和要保留的细节。模型会重新生成画面，未指定的细节也可能变化。</p>
+<p>先按<a href="#%E9%89%B4%E6%9D%83%E4%B8%8E%E6%A8%A1%E5%9E%8B">鉴权与模型</a>设置环境变量。在 Bash 中执行以下命令，按提示输入 MP4 或 MOV 的公网 HTTPS 直链，或当前账号下已就绪的<a href="#%E5%9C%A8%E8%A7%86%E9%A2%91%E4%BB%BB%E5%8A%A1%E4%B8%AD%E5%BC%95%E7%94%A8%E7%B4%A0%E6%9D%90">原生视频素材</a>地址（<code>asset://asset-…</code>）。</p>
+<figure><pre><code class="language-bash">read -r -p &#39;待编辑视频地址：&#39; VIDEO_URL &amp;&amp;
+EDIT_ID=$(curl --fail-with-body -sS &quot;$MODELSPAN_ORIGIN/api/v3/contents/generations/tasks&quot; \
+  -H &quot;Authorization: Bearer $MODELSPAN_API_KEY&quot; \
+  -H &#39;Content-Type: application/json&#39; \
+  -d &quot;$(jq -n --arg video &quot;$VIDEO_URL&quot; &#39;{
+    model: &quot;doubao-seedance-2-5-260628&quot;,
+    content: [
+      {type: &quot;text&quot;, text: &quot;把 @video1 中白色汽车的车身改成深蓝色。保留车窗反光、车轮、行驶轨迹、背景和镜头运动。&quot;},
+      {type: &quot;video_url&quot;, role: &quot;reference_video&quot;, video_url: {url: $video}}
+    ],
+    omni_reference_task_type: &quot;edit&quot;,
+    ratio: &quot;adaptive&quot;,
+    duration: -1,
+    resolution: &quot;720p&quot;
+  }&#39;)&quot; | jq -er &#39;.id // error(.error.message // &quot;未返回任务号&quot;)&#39;) &amp;&amp;
+echo &quot;$EDIT_ID&quot;
+</code></pre></figure>
+<p><strong>配合图片替换物体</strong>　如需按实物照片更换杯子，将以下对象追加到 <code>content</code> 数组，用实际图片地址替换示例地址。把原提示词改为「将 @video1 中桌上的杯子替换成 @image1 中的白瓷杯，保留杯子的位置、手指动作和桌面阴影」。图片的角色填 <code>reference_image</code>，不能与首帧或尾帧模式混用。</p>
+<figure><pre><code class="language-json">{&quot;type&quot;: &quot;image_url&quot;, &quot;role&quot;: &quot;reference_image&quot;, &quot;image_url&quot;: {&quot;url&quot;: &quot;https://cdn.example.com/cup.png&quot;}}
+</code></pre></figure>
+<p>提交成功后，<code>EDIT_ID</code> 保存返回的 <code>cgt-…</code> 任务号。在同一终端执行 <code>ARK_ID=&quot;$EDIT_ID&quot;</code>，再<a href="#%E6%9F%A5%E8%AF%A2%E4%BB%BB%E5%8A%A1%E4%B8%8E%E4%B8%8B%E8%BD%BD%E5%8E%9F%E7%89%87">查询任务与下载原片</a>。</p>
+<h3 id="视频延长">视频延长</h3>
+<p>从原片结尾继续拍摄，或补出开头之前的画面。用 <code>omni_reference_task_type: &quot;extend&quot;</code>，并显式传入 <code>ratio: &quot;adaptive&quot;</code>。在提示词里写明「向后延长」或「向前延长」，再说明衔接处的主体动作、运动方向和镜头位置。</p>
+<p>下面用 Seedance 2.5 Flash 续拍一段骑行视频。原片结尾，骑行者正沿海岸公路驶向弯道。请求将输出时长设为 8 秒。也可传 4–30 之间的其他整数，或传 <code>-1</code> 让模型选择时长。实际成片时长以查询响应的 <code>duration</code> 为准。</p>
+<p>先按<a href="#%E9%89%B4%E6%9D%83%E4%B8%8E%E6%A8%A1%E5%9E%8B">鉴权与模型</a>设置环境变量。运行命令后输入原视频的公网 HTTPS 直链或已就绪的 <code>asset://asset-…</code> 视频地址。</p>
+<figure><pre><code class="language-bash">read -r -p &#39;待延长视频地址：&#39; VIDEO_URL &amp;&amp;
+EXTEND_ID=$(curl --fail-with-body -sS &quot;$MODELSPAN_ORIGIN/api/v3/contents/generations/tasks&quot; \
+  -H &quot;Authorization: Bearer $MODELSPAN_API_KEY&quot; \
+  -H &#39;Content-Type: application/json&#39; \
+  -d &quot;$(jq -n --arg video &quot;$VIDEO_URL&quot; &#39;{
+    model: &quot;doubao-seedance-2-5-flash-261115&quot;,
+    content: [
+      {type: &quot;text&quot;, text: &quot;向后延长 @video1。骑行者保持原来的速度向右过弯，镜头继续从后方跟拍，弯道尽头逐渐露出一座白色灯塔。保持黄昏的光线，不切镜。&quot;},
+      {type: &quot;video_url&quot;, role: &quot;reference_video&quot;, video_url: {url: $video}}
+    ],
+    omni_reference_task_type: &quot;extend&quot;,
+    ratio: &quot;adaptive&quot;,
+    duration: 8,
+    resolution: &quot;720p&quot;
+  }&#39;)&quot; | jq -er &#39;.id // error(.error.message // &quot;未返回任务号&quot;)&#39;) &amp;&amp;
+echo &quot;$EXTEND_ID&quot;
+</code></pre></figure>
+<p><strong>向前延长</strong>　保留上述参数，把提示词改为「向前延长 @video1。骑行者从路边起步，逐渐加速进入海岸公路。镜头移到骑行者身后，衔接原片开头的构图和速度」。无需增加方向字段。</p>
+<p>提交成功后，在同一终端执行 <code>ARK_ID=&quot;$EXTEND_ID&quot;</code>，再<a href="#%E6%9F%A5%E8%AF%A2%E4%BB%BB%E5%8A%A1%E4%B8%8E%E4%B8%8B%E8%BD%BD%E5%8E%9F%E7%89%87">查询任务与下载原片</a>。状态为 <code>succeeded</code> 时，<code>content.video_url</code> 是本次生成结果的下载地址。</p>
+<h4 id="编辑和延长常见问题">编辑和延长常见问题</h4>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">现象</th>
+<th scope="col">排查方法</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>提交时提示参数无效</td>
+<td>确认使用 <code>POST /api/v3/contents/generations/tasks</code>、2.5 系列方舟模型 ID 和 <code>reference_video</code>。两种模式都要传 <code>ratio: &quot;adaptive&quot;</code>，编辑时还要传数字 <code>-1</code>。</td>
+</tr>
+<tr>
+<td>任务已创建，随后失败</td>
+<td>用任务号查询 <code>error.code</code> 和 <code>error.message</code>。确认直链未过期，或素材状态为 <code>Active</code>、类型为 <code>Video</code>。检查编辑原片时长和<a href="#%E9%89%B4%E6%9D%83%E4%B8%8E%E6%A8%A1%E5%9E%8B">参考视频总时长上限</a>。</td>
+</tr>
+<tr>
+<td>编辑短片时预扣额度较高</td>
+<td>两种模式都按<a href="#%E5%8F%82%E8%80%83%E8%A7%86%E9%A2%91%E8%AE%A1%E8%B4%B9">含视频输入</a>计费。2.5 系列传 <code>duration: -1</code> 时按 30 秒估算输出用量，完成后按实际用量结算。可用各自的任务号<a href="#%E6%8C%89%E4%BB%BB%E5%8A%A1%E6%9F%A5%E8%AF%A2%E8%B4%A6%E5%8D%95">查询账单</a>。</td>
+</tr>
+</tbody></table>
+</div>
 <h3 id="用两张图指定首尾帧">用两张图指定首尾帧</h3>
 <p>准备两张可通过公网 HTTPS 访问的图片。第一张指定开场画面，第二张指定结束画面。复制命令后，按提示粘贴两个地址。</p>
 <figure><pre><code class="language-bash">read -r -p &#39;首帧图片 URL：&#39; FIRST_FRAME_URL
